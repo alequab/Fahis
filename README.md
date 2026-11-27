@@ -1,33 +1,24 @@
-<div dir="rtl" align="center">
+<div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/opening-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/opening-light.png">
-  <img src="docs/opening-dark.png" alt="بسم الله الرحمن الرحيم، والصلاة والسلام على نبينا محمد" width="560">
-</picture>
+<h3 dir="rtl">بسم الله الرحمن الرحيم</h3>
 
-<br>
+<h3 dir="rtl">والصلاة والسلام على نبينا محمد</h3>
 
 <img src="app/icon.svg" alt="أيقونة فاحص: عدسة مكبرة بداخلها حرف الفاء" width="128">
 
-<h2>فاحص · Fahis</h2>
+<h4 dir="rtl">فاحص · Fahis</h4>
 
-**اعرف ما تقوله سيارتك، من حاسوبك وبمحوّل ELM327 رخيص.**
+<p dir="rtl"><b>اعرف ما تقوله سيارتك، من حاسوبك وبمحوّل ELM327 رخيص.</b></p>
 
-*See what your car is reporting, on your laptop, with a cheap ELM327 adapter.*
+<p>See what your car is reporting, on your laptop, with a cheap ELM327 adapter.</p>
 
-<br>
+<img src="docs/readme/badge-ar-license.svg" alt="الترخيص: مجاني للأفراد"> <img src="docs/readme/badge-ar-lang.svg" alt="اللغة: العربية والإنجليزية"> <img src="docs/readme/badge-ar-ble.svg" alt="بلوتوث: LE"> <img src="docs/readme/badge-ar-tauri.svg" alt="مبني على: Tauri 2"> <img src="docs/readme/badge-ar-python.svg" alt="Python: 3.12"> <img src="docs/readme/badge-ar-platform.svg" alt="المنصة: ويندوز 10 و11">
 
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-5cb8ff?style=flat-square)
-![Python](https://img.shields.io/badge/Python-3.12-5cb8ff?style=flat-square)
-![Tauri](https://img.shields.io/badge/Tauri-2-5cb8ff?style=flat-square)
-![Bluetooth LE](https://img.shields.io/badge/Bluetooth-LE-5cb8ff?style=flat-square)
-![Arabic and English](https://img.shields.io/badge/Arabic%20%7C%20English-4cc38a?style=flat-square)
-[![Free for individuals](https://img.shields.io/badge/license-free%20for%20individuals-4cc38a?style=flat-square)](LICENSE)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square) ![Python](https://img.shields.io/badge/Python-3.12-3776ab?style=flat-square) ![Tauri](https://img.shields.io/badge/Tauri-2-ffc131?style=flat-square) ![Bluetooth LE](https://img.shields.io/badge/Bluetooth-LE-0082fc?style=flat-square) ![Arabic and English](https://img.shields.io/badge/Arabic%20%7C%20English-4cc38a?style=flat-square) [![Free for individuals](https://img.shields.io/badge/license-free%20for%20individuals-e36209?style=flat-square)](LICENSE)
 
-<br>
+<p dir="rtl"><a href="#العربية">العربية</a> · <a href="#المزايا">المزايا</a> · <a href="#البدء-السريع">البدء السريع</a> · <a href="#كيف-يعمل">كيف يعمل</a> · <a href="#السلامة-والخصوصية">السلامة والخصوصية</a></p>
 
-### [العربية](#العربية) &nbsp;·&nbsp; [English](#english)
+<p><a href="#english">English</a> · <a href="#features">Features</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#safety-and-privacy">Safety and privacy</a></p>
 
 </div>
 
@@ -39,7 +30,12 @@
 
 كثير من محوّلات ELM327 تعمل بتقنية Bluetooth LE، ولا يعطيها Windows منفذ COM، لذلك لا تجدها معظم برامج OBD-II. أما **فاحص** فيتصل بالمحوّل مباشرة، ويعرض بيانات سيارتك في تطبيق سطح مكتب بالعربية والإنجليزية.
 
-> **تنبيه:** استخدم فاحص على مسؤوليتك. فهو ليس تشخيصًا احترافيًا، ومؤلفه غير مسؤول عن أي ضرر. راجع [إخلاء المسؤولية](#إخلاء-المسؤولية).
+</div>
+
+> [!CAUTION]
+> <p dir="rtl"><b>تنبيه:</b> استخدم فاحص على مسؤوليتك. فهو ليس تشخيصًا احترافيًا، ومؤلفه غير مسؤول عن أي ضرر. راجع <a href="#إخلاء-المسؤولية">إخلاء المسؤولية</a>.</p>
+
+<div dir="rtl" lang="ar">
 
 <table>
 <tr>
@@ -56,7 +52,7 @@
 </tr>
 </table>
 
-<p align="center"><i>الصور من الوضع التجريبي، فالبيانات المعروضة محاكاة.</i></p>
+<p align="center">الصور من الوضع التجريبي، فالبيانات المعروضة محاكاة.</p>
 
 ### المزايا
 
@@ -142,7 +138,7 @@ flowchart LR
 
 ### السلامة والخصوصية
 
-- **لا تستخدم التطبيق أثناء القيادة.** استخدم `.\obd log`، أو اجعل أحد الركاب يتابعه.
+- **لا تستخدم التطبيق أثناء القيادة.** استخدم &lrm;`.\obd log`&lrm;، أو اجعل أحد الركاب يتابعه.
 - **انتبه إلى البطارية.** تُستنزف البطارية عندما يكون الإشعال يعمل والمحرك متوقفًا. افصل المحوّل عند الانتهاء.
 - **مسح الرموز لا يصلح العطل.** وهو يمحو أيضًا بيانات الأعطال المحفوظة ويعيد ضبط اختبارات الانبعاثات الذاتية.
 - **كل الأوامر ما عدا `clear` تقرأ البيانات فقط.**
@@ -166,24 +162,24 @@ flowchart LR
 
 | الأمر | ماذا يفعل |
 |---|---|
-| `.\obd report` | يقرأ كل البيانات مرة واحدة ويحفظها في مجلد `reports\` |
-| `.\obd info` | المحوّل والجهد ولمبة فحص المحرك والاختبارات الذاتية |
-| `.\obd battery` | جهد البطارية مع شرح بلغة بسيطة |
-| `.\obd codes` | رموز الأعطال المخزّنة والمعلّقة والدائمة |
-| `.\obd scan` | يبحث عن وحدات أخرى ويقرأ رموز أعطالها إذا سُمح بذلك |
-| `.\obd cars` | يعرض السيارات المحفوظة على هذا الجهاز |
-| `.\obd profiles toyota` | يبحث في قائمة ملفات السيارات |
-| `.\obd profile --name kia-picanto --year 2017` | يقرأ قيمًا إضافية لسيارتك، وينزّل ملفها عند الحاجة |
-| `.\obd live` | القيم المباشرة في الطرفية |
-| `.\obd log` | القيم المباشرة مع حفظها بصيغة CSV في مجلد `logs\` |
-| `.\obd clear` | يمسح رموز الأعطال بعد أن يطلب منك التأكيد |
+| &lrm;`.\obd report`&lrm; | يقرأ كل البيانات مرة واحدة ويحفظها في مجلد &lrm;`reports\`&lrm; |
+| &lrm;`.\obd info`&lrm; | المحوّل والجهد ولمبة فحص المحرك والاختبارات الذاتية |
+| &lrm;`.\obd battery`&lrm; | جهد البطارية مع شرح بلغة بسيطة |
+| &lrm;`.\obd codes`&lrm; | رموز الأعطال المخزّنة والمعلّقة والدائمة |
+| &lrm;`.\obd scan`&lrm; | يبحث عن وحدات أخرى ويقرأ رموز أعطالها إذا سُمح بذلك |
+| &lrm;`.\obd cars`&lrm; | يعرض السيارات المحفوظة على هذا الجهاز |
+| &lrm;`.\obd profiles toyota`&lrm; | يبحث في قائمة ملفات السيارات |
+| &lrm;`.\obd profile --name kia-picanto --year 2017`&lrm; | يقرأ قيمًا إضافية لسيارتك، وينزّل ملفها عند الحاجة |
+| &lrm;`.\obd live`&lrm; | القيم المباشرة في الطرفية |
+| &lrm;`.\obd log`&lrm; | القيم المباشرة مع حفظها بصيغة CSV في مجلد &lrm;`logs\`&lrm; |
+| &lrm;`.\obd clear`&lrm; | يمسح رموز الأعطال بعد أن يطلب منك التأكيد |
 
 **الخيارات**
 
-- ‏`--lang ar` أو `--lang en` يحدد اللغة ويحفظها، ويُكتب قبل الأمر، مثل `.\obd --lang ar report`.
-- ‏`--address AA:BB:CC:DD:EE:FF` يختار محوّلًا محددًا، ويُكتب قبل الأمر.
-- ‏`--interval 1` يحدد عدد الثواني بين القراءات، و`--samples 20` يوقف البرنامج بعد 20 قراءة، للأمرين `live` و`log`.
-- ‏`.\obd profiles --get toyota-camry` ينزّل ملف السيارة الآن لتستخدمه لاحقًا دون إنترنت.
+- ‏&lrm;`--lang ar`&lrm; أو &lrm;`--lang en`&lrm; يحدد اللغة ويحفظها، ويُكتب قبل الأمر، مثل &lrm;`.\obd --lang ar report`&lrm;.
+- ‏&lrm;`--address AA:BB:CC:DD:EE:FF`&lrm; يختار محوّلًا محددًا، ويُكتب قبل الأمر.
+- ‏&lrm;`--interval 1`&lrm; يحدد عدد الثواني بين القراءات، و&lrm;`--samples 20`&lrm; يوقف البرنامج بعد 20 قراءة، للأمرين `live` و`log`.
+- ‏&lrm;`.\obd profiles --get toyota-camry`&lrm; ينزّل ملف السيارة الآن لتستخدمه لاحقًا دون إنترنت.
 
 </details>
 
@@ -229,12 +225,12 @@ flowchart LR
 | `car_analysis.py` | رصد الأنماط في القراءات طوال الاتصال |
 | `i18n.py` | النصوص العربية والإنجليزية |
 | `bridge.py` | القناة الخاصة بين النافذة والخدمة الخلفية |
-| `app/` | صفحات التطبيق والأيقونة |
-| `src-tauri/` | نافذة سطح المكتب، مكتوبة بلغة Rust |
+| &lrm;`app/`&lrm; | صفحات التطبيق والأيقونة |
+| &lrm;`src-tauri/`&lrm; | نافذة سطح المكتب، مكتوبة بلغة Rust |
 | `demo.py` | محوّل محاكاة للوضع التجريبي |
 | `dtc_codes.py` | البحث عن أوصاف رموز الأعطال |
-| `profiles\` | قائمة السيارات وملف Kia Picanto، من OBDb |
-| `data\` | أوصاف رموز الأعطال من OBDex، وأسماء رموز الشركات من dtc-database، وخطط الإصلاح من MechanicDB |
+| &lrm;`profiles\`&lrm; | قائمة السيارات وملف Kia Picanto، من OBDb |
+| &lrm;`data\`&lrm; | أوصاف رموز الأعطال من OBDex، وأسماء رموز الشركات من dtc-database، وخطط الإصلاح من MechanicDB |
 | `paths.py` | يحدد مكان حفظ بيانات المستخدم |
 | `build.bat` | يبني ملف تثبيت Windows |
 | `test_obd_tool.py` | الاختبارات |
@@ -285,7 +281,7 @@ Many ELM327 adapters are Bluetooth LE. Windows gives them no COM port, so most O
 </tr>
 </table>
 
-<p align="center"><i>Screenshots are from demo mode, so the data is simulated.</i></p>
+<p align="center">Screenshots are from demo mode, so the data is simulated.</p>
 
 ### Features
 
