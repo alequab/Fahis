@@ -189,7 +189,7 @@ fn main() {
                 .title("Fahis")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(380.0, 500.0)
-                .background_color(tauri::window::Color(0x10, 0x14, 0x18, 0xff))
+                .background_color(tauri::window::Color(0x13, 0x1b, 0x1a, 0xff))
                 // Only the app's own page loads in the window. Web links open in the normal browser.
                 .on_navigation(|url| {
                     if own_page(url) {
@@ -206,8 +206,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Fahis could not start its window");
     let state = app.state::<Arc<Backend>>().inner().clone();
-    app.run(move |_, event| {
+    app.run(move |app, event| {
         if let RunEvent::Exit = event {
+            tauri_plugin_single_instance::destroy(app);
             stop_backend(&state);
         }
     });

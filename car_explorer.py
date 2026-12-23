@@ -143,7 +143,7 @@ async def explore(elm, make=None, year=None, deep=False, say=print):
     """Find the car's computers and map what each will share. Returns {time, modules}."""
     say(t("Step 1 of 2: asking each of {count} possible addresses whether a computer is there ...", count=len(car_modules.SCAN_IDS)))
     modules = await find_modules(elm, on_progress=lambda done, total: None)
-    say(t("Found {count} computer(s): {list}", count=len(modules), list=", ".join(module["header"] for module in modules) or "-"))
+    say(t("Computers found: {count} ({list})", count=len(modules), list=", ".join(module["header"] for module in modules) or "-"))
     known = known_items(make, year)
     for module in modules:
         say(t("Step 2 of 2: reading what computer {header} will share ...", header=module["header"]))

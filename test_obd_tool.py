@@ -190,7 +190,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
             "020500": ["7E8 04 42 05 00 78"],
         })
         self.assertEqual(snapshot["freeze"]["code"], "P0171")
-        self.assertEqual(snapshot["freeze"]["values"], [{"name": "Coolant temp", "unit": "C", "text": "80"}])
+        self.assertEqual(snapshot["freeze"]["values"], [{"name": "Coolant temp", "unit": "°C", "text": "80"}])
 
     async def test_reader_reads_fast_every_step_and_rotates_slow(self):
         transport = FakeTransport({"ATRV": ["12.6V"]})
@@ -563,10 +563,10 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
                     "this_drive": [], "more": [], "raw": {}}
         values = {v["pid"]: v for v in obd_tool.dashboard_state(snapshot, reader, lang="en")["values"]}
         self.assertEqual(values["5C"]["unit"], "")
-        self.assertEqual(values["05"]["unit"], "C")
+        self.assertEqual(values["05"]["unit"], "°C")
         report = obd_tool.format_report({**snapshot, "values": {0x2D: "Not reported", 0x05: 90}, "voltage": "12.6V"}).splitlines()
         self.assertTrue(next(line for line in report if line.startswith("  2D")).endswith("Not reported"))
-        self.assertTrue(next(line for line in report if line.startswith("  05")).endswith("90 C"))
+        self.assertTrue(next(line for line in report if line.startswith("  05")).endswith("90 °C"))
 
     async def test_page_state_carries_the_mark(self):
         elm = ELM(FakeTransport({}))
@@ -1282,6 +1282,16 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             offset = int.from_bytes(data[6 + 16 * i + 12:6 + 16 * i + 16], "little")
             self.assertEqual(data[offset:offset + 4], b"\x89PNG")
 
+    def test_a_new_copy_can_open_while_the_last_one_is_closing(self):
+        window = (ROOT / "src-tauri" / "src" / "main.rs").read_text(encoding="utf-8")
+        leaving = window[window.index("if let RunEvent::Exit = event"):]
+        self.assertLess(leaving.index("tauri_plugin_single_instance::destroy(app)"), leaving.index("stop_backend(&state)"))
+
+    def test_page_never_redraws_a_reading_in_the_last_language(self):
+        page = bridge.PAGE.read_text(encoding="utf-8")
+        self.assertIn("if (lastState && lastState.connected && stateLanguage === language) render(lastState);", page)
+        self.assertEqual(page.count("render(lastState)"), 1, "other handlers go through redraw()")
+
     def test_page_only_loads_its_own_content(self):
         page = bridge.PAGE.read_text(encoding="utf-8")
         self.assertIn("default-src 'none'", page)
@@ -1432,7 +1442,7 @@ class StandardValueTests(unittest.TestCase):
 
     def test_values_match_tested_decoders(self):
         self.assertEqual(self.names(0x0C, "0D48")["Engine RPM"], "850 rpm")
-        self.assertEqual(self.names(0x05, "78")["Engine coolant temperature"], "80 C")
+        self.assertEqual(self.names(0x05, "78")["Engine coolant temperature"], "80 °C")
 
     def test_flagged_as_unsupported_is_hidden(self):
         self.assertEqual(self.names(0x75, "005A01900624"), {})
@@ -1661,7 +1671,7 @@ class AdapterStatusTests(unittest.IsolatedAsyncioTestCase):
     def test_looking_for_adapter(self):
         app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=1, interval=0))
         rows = self.rows(app)
-        self.assertEqual(rows["Status"]["tone"], "bad")
+        self.assertEqual(rows["Status"]["tone"], "info")
         self.assertIn("Looking", rows["Status"]["text"])
         self.assertEqual(app.state("en")["device"], app.device_status("en"))
 
@@ -1713,7 +1723,7 @@ class AdapterStatusTests(unittest.IsolatedAsyncioTestCase):
             await app.run()
         self.assertIn("Looking", seen[0]["Status"]["text"])
         self.assertEqual(seen[1]["Status"]["text"], "Adapter connected, waiting for the car")
-        self.assertEqual(seen[1]["Status"]["tone"], "bad")
+        self.assertEqual(seen[1]["Status"]["tone"], "info")
         self.assertEqual(seen[1]["Name"]["text"], "OBDII")
         self.assertEqual(seen[1]["Reported version"]["text"], "ELM327 v2.1")
         self.assertIn("Looking", seen[2]["Status"]["text"])
@@ -2853,7 +2863,7 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
             await obd_tool.run_explore(elm, None)
             car.door = 0x01
             await obd_tool.run_explore_again(elm, None)
-        self.assertIn("1 item(s) changed", output.getvalue())
+        self.assertIn("Items changed since the last read: 1", output.getvalue())
         page = obd_tool.page_explorer(elm.explorer, "ar")
         body = next(module for module in page["modules"] if module["header"] == "778")
         self.assertEqual(body["name"], i18n.ARABIC["Body control (doors, belts, lights)"])

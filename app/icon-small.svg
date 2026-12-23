@@ -1,12 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Fahis">
-  <!-- Simplified for 16 and 24 pixels: heavier lines, flat colours and a larger letter. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Fahis">
   <title>Fahis</title>
-  <rect x="0" y="0" width="512" height="512" rx="96" fill="#14202b"/>
-  <path d="M372 372 L462 462" fill="none" stroke="#5cb8ff" stroke-width="76" stroke-linecap="round"/>
-  <circle cx="232" cy="232" r="174" fill="none" stroke="#5cb8ff" stroke-width="62"/>
-  <g fill="none" stroke="#ffffff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="262" cy="214" r="34"/>
-    <path d="M296 220 C 300 282 262 304 208 304 C 170 304 142 286 134 244"/>
-  </g>
-  <circle cx="258" cy="128" r="27" fill="#4cc38a"/>
+  <rect width="16" height="16" rx=".75" fill="#17201f"/>
+  <path d="M8 4h6v6H8zM10 6v2h2V6zM12 10h2v4H2V9h2v3h8z" fill="#c9a24d" fill-rule="evenodd"/><path d="M10 1h2v2h-2z" fill="#f3efe4"/>
 </svg>

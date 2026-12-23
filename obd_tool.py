@@ -87,8 +87,8 @@ def temperature(d):
 LIVE_PIDS = {
     0x0C: ("Engine RPM", "rpm", lambda d: (256 * d[0] + d[1]) / 4),
     0x0D: ("Speed", "km/h", lambda d: d[0]),
-    0x05: ("Coolant temp", "C", temperature),
-    0x0F: ("Intake air temp", "C", temperature),
+    0x05: ("Coolant temp", "°C", temperature),
+    0x0F: ("Intake air temp", "°C", temperature),
     0x04: ("Engine load", "%", lambda d: d[0] * 100 / 255),
     0x11: ("Throttle", "%", lambda d: d[0] * 100 / 255),
     0x0E: ("Ignition timing", "deg", lambda d: d[0] / 2 - 64),
@@ -100,9 +100,9 @@ LIVE_PIDS = {
     0x2F: ("Fuel level", "%", lambda d: d[0] * 100 / 255),
     0x33: ("Barometric pressure", "kPa", lambda d: d[0]),
     0x42: ("Module voltage", "V", lambda d: (256 * d[0] + d[1]) / 1000),
-    0x46: ("Ambient temp", "C", temperature),
+    0x46: ("Ambient temp", "°C", temperature),
     # A tested diesel always sends 00 here with a warm engine, which means no sensor rather than -40.
-    0x5C: ("Oil temp", "C", lambda d: "Not reported" if d[0] == 0 else d[0] - 40),
+    0x5C: ("Oil temp", "°C", lambda d: "Not reported" if d[0] == 0 else d[0] - 40),
     0x5E: ("Fuel rate", "L/h", lambda d: (256 * d[0] + d[1]) / 20),
     0x03: ("Fuel system", "", lambda d: FUEL_STATUS.get(d[0], f"Code {d[0]}")),
     0x0A: ("Fuel pressure", "kPa", lambda d: d[0] * 3),
@@ -117,10 +117,10 @@ LIVE_PIDS = {
     0x30: ("Warm-ups since clear", "", lambda d: "255+" if d[0] == 255 else d[0]),
     0x31: ("Distance since clear", "km", lambda d: "65535+" if word(d) == 65535 else word(d)),
     0x32: ("Evap vapour pressure", "Pa", lambda d: int.from_bytes(d[:2], "big", signed=True) / 4),
-    0x3C: ("Catalyst temp B1S1", "C", catalyst_temp),
-    0x3D: ("Catalyst temp B2S1", "C", catalyst_temp),
-    0x3E: ("Catalyst temp B1S2", "C", catalyst_temp),
-    0x3F: ("Catalyst temp B2S2", "C", catalyst_temp),
+    0x3C: ("Catalyst temp B1S1", "°C", catalyst_temp),
+    0x3D: ("Catalyst temp B2S1", "°C", catalyst_temp),
+    0x3E: ("Catalyst temp B1S2", "°C", catalyst_temp),
+    0x3F: ("Catalyst temp B2S2", "°C", catalyst_temp),
     0x43: ("Absolute load", "%", lambda d: word(d) * 100 / 255),
     0x44: ("Commanded lambda", "", lambda d: word(d) / 32768),
     0x45: ("Relative throttle", "%", percent),
@@ -748,7 +748,7 @@ class ELM:
 
 def monitor_lines(status, header, indent="  "):
     light = t("ON") if status["mil"] else t("off")
-    lines = [t("Module {header}: check engine light {light}, {count} code(s)",
+    lines = [t("Module {header}: check engine light {light}, codes: {count}",
                header=header, light=light, count=status["count"])]
     lines += [f"{indent}{t(name):22} {t('finished') if done else t('NOT finished')}" for name, done in status["tests"]]
     return lines
@@ -796,7 +796,7 @@ TEST_UNITS = {
     0x09: (False, 1, "km/h"), 0x0A: (False, 0.122, "mV"), 0x0B: (False, 0.001, "V"), 0x0C: (False, 0.01, "V"),
     0x0D: (False, 0.00390625, "mA"), 0x0E: (False, 0.001, "A"), 0x0F: (False, 0.01, "A"), 0x10: (False, 1, "ms"),
     0x11: (False, 100, "ms"), 0x12: (False, 1, "s"), 0x13: (False, 1, "mOhm"), 0x14: (False, 1, "Ohm"),
-    0x15: (False, 1, "kOhm"), 0x16: (False, 0.1, "C", -40), 0x17: (False, 0.01, "kPa"), 0x18: (False, 0.0117, "kPa"),
+    0x15: (False, 1, "kOhm"), 0x16: (False, 0.1, "°C", -40), 0x17: (False, 0.01, "kPa"), 0x18: (False, 0.0117, "kPa"),
     0x19: (False, 0.079, "kPa"), 0x1A: (False, 1, "kPa"), 0x1B: (False, 10, "kPa"), 0x1C: (False, 0.01, "deg"),
     0x1D: (False, 0.5, "deg"), 0x1E: (False, 0.0000305, ""), 0x1F: (False, 0.05, ""), 0x20: (False, 0.00390625, ""),
     0x21: (False, 1, "mHz"), 0x22: (False, 1, "Hz"), 0x23: (False, 1, "kHz"), 0x24: (False, 1, ""), 0x25: (False, 1, "km"),
@@ -810,7 +810,7 @@ TEST_UNITS = {
     0x81: (True, 1, ""), 0x82: (True, 0.1, ""), 0x83: (True, 0.01, ""), 0x84: (True, 0.001, ""), 0x85: (True, 0.0000305, ""),
     0x86: (True, 0.000305, ""), 0x87: (True, 1, "ppm"), 0x8A: (True, 0.122, "mV"), 0x8B: (True, 0.001, "V"),
     0x8C: (True, 0.01, "V"), 0x8D: (True, 0.00390625, "mA"), 0x8E: (True, 0.001, "A"), 0x90: (True, 1, "ms"),
-    0x96: (True, 0.1, "C"), 0x99: (True, 0.1, "kPa"), 0x9C: (True, 0.01, "deg"), 0x9D: (True, 0.5, "deg"),
+    0x96: (True, 0.1, "°C"), 0x99: (True, 0.1, "kPa"), 0x9C: (True, 0.01, "deg"), 0x9D: (True, 0.5, "deg"),
     0xA8: (True, 1, "g/s"), 0xA9: (True, 0.25, "Pa/s"), 0xAD: (True, 0.01, "mg/stroke"), 0xAE: (True, 0.1, "mg/stroke"),
     0xAF: (True, 0.01, "%"), 0xB0: (True, 0.003052, "%"), 0xB1: (True, 2, "mV/s"), 0xFC: (True, 0.01, "kPa"),
     0xFD: (True, 0.001, "kPa"), 0xFE: (True, 0.25, "Pa"),
@@ -927,7 +927,7 @@ def code_lines(codes, indent="", known=()):
     lines = []
     for label, modules in codes.items():
         found = [(h, c) for h, module_codes in modules.items() for c in module_codes]
-        lines.append(indent + t("{label}: {count} code(s), {modules} module(s) answered",
+        lines.append(indent + t("{label}: codes {count}, modules answering {modules}",
                                 label=t(label), count=len(found), modules=len(modules)))
         lines += [f"{indent}  {code}  {describe_dtc(code)}  [{t('module {header}', header=header)}]"
                   for header, code in found]
@@ -1351,7 +1351,7 @@ def recheck_hint(freeze, lang=None):
     """Say how to drive to recheck a fault, from the conditions saved when it was set. None if nothing useful was saved."""
     found = {v["name"]: v["text"] for v in freeze["values"]}
     parts = []
-    for name, text in (("Engine RPM", "engine near {value} rpm"), ("Engine load", "load near {value}%"), ("Coolant temp", "coolant near {value} C")):
+    for name, text in (("Engine RPM", "engine near {value} rpm"), ("Engine load", "load near {value}%"), ("Coolant temp", "coolant near {value} °C")):
         try:
             parts.append(t(text, lang, value=round(float(found[name]))))
         except (KeyError, ValueError):
@@ -1694,7 +1694,7 @@ def car_alerts(snapshot, values, lang=None, charging_lasting=True):
         alerts.append(t("The check engine light is on. See the Fault codes page.", lang))
     coolant, volts, rpm = number(values.get(0x05)), number(values.get(0x42)), number(values.get(0x0C))
     if coolant is not None and coolant >= 110:
-        alerts.append(t("Coolant is at {value} C, which may mean overheating. If the car's temperature gauge agrees, stop safely and let the engine cool.", lang, value=round(coolant)))
+        alerts.append(t("Coolant is at {value} °C, which may mean overheating. If the car's temperature gauge agrees, stop safely and let the engine cool.", lang, value=round(coolant)))
     if volts is not None and rpm is not None:
         if charging_out_of_range(values) and charging_lasting:
             if volts < CHARGING_LOW_VOLTS:
@@ -2038,9 +2038,9 @@ class DashboardApp:
             return [row("Status", t("Disconnected. It's safe to unplug the adapter.", lang), "good")]
         if elm is None:
             if self.adapter and self.adapter.version:
-                rows = [row("Status", t("Adapter connected, waiting for the car", lang), "bad"), *identity(self.adapter)]
+                rows = [row("Status", t("Adapter connected, waiting for the car", lang), "info"), *identity(self.adapter)]
             else:
-                rows = [row("Status", t("Looking for the adapter ...", lang), "bad")]
+                rows = [row("Status", t("Looking for the adapter ...", lang), "info")]
             if self.connections:
                 rows.append(row("Times connected", self.connections))
             return rows
@@ -2315,7 +2315,7 @@ class DashboardApp:
         if self.snapshot is None:
             text, values = self.message
             return {"connected": False, "message": t(text, lang, **values), "cars": self.cars,
-                    "device": self.device_status(lang), "link": self.link_state, "copy": self.copy_status(), "can_save_copy": False}
+                    "device": self.device_status(lang), "link": self.link_state, "searching": self.link is None, "copy": self.copy_status(), "can_save_copy": False}
         state = dashboard_state(self.snapshot, self.reader, self.args.demo and not self.copy, lang, self.cars)
         state["device"] = self.device_status(lang)
         state["alerts"] = car_alerts(self.snapshot, self.reader.values, lang, self.charging_lasting())
@@ -2767,9 +2767,9 @@ async def run_explore_again(elm, _):
     if asked and missed == len(asked):
         raise OBDError("No computer answered this time, so nothing was compared and the last map is kept. Check the ignition is ON, then try again.")
     changed = [(module["header"], item) for module in found["modules"] for item in module["items"] if item.get("changed")]
-    print(t("{count} item(s) changed since the last read.", count=len(changed)))
+    print(t("Items changed since the last read: {count}", count=len(changed)))
     if missed:
-        print(t("{count} item(s) got no answer this time, so they keep their last value.", count=missed))
+        print(t("Items that got no answer this time, so they keep their last value: {count}", count=missed))
     for header, item in changed:
         print(f"  {header} {item['request']}: {item['before']} -> {item['raw']}")
     elm.explorer = {**last, "time": found["time"], "modules": [

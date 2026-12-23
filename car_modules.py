@@ -137,7 +137,7 @@ LIKELY_MODULES = {
 }
 
 UNITS = {
-    "kilometersPerHour": "km/h", "celsius": "C", "liters": "L", "volts": "V", "kilometers": "km",
+    "kilometersPerHour": "km/h", "celsius": "°C", "liters": "L", "volts": "V", "kilometers": "km",
     "miles": "mi", "degrees": "deg", "percent": "%", "amps": "A", "rpm": "rpm", "kilopascal": "kPa",
     "milliseconds": "ms", "minutes": "min", "fahrenheit": "F", "newtonMeters": "Nm",
     "metersPerSecondSquared": "m/s2", "ampereHours": "Ah", "bars": "bar", "millivolts": "mV",

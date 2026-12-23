@@ -2,7 +2,7 @@
 
 <img src="docs/readme/opening-kufic.svg" width="560" alt="بسم الله الرحمن الرحيم، والصلاة والسلام على رسول الله">
 
-<img src="app/icon.svg" alt="أيقونة فاحص: عدسة مكبرة بداخلها حرف الفاء" width="128">
+<img src="app/icon.svg" alt="أيقونة فاحص: حرف الفاء بخط كوفي مربع" width="128">
 
 <h4 dir="rtl">فاحص · Fahis</h4>
 

@@ -230,17 +230,17 @@ def check_temperature(stats, values):
         return None
     run_time = number(values.get(0x1F)) or stats.seconds["running"]
     if coolant.high >= 115:
-        return finding("temperature", title, "bad", t("Coolant reached {value} C, which is too hot. If the car's own gauge agrees, stop when it's safe and let the engine cool."),
+        return finding("temperature", title, "bad", t("Coolant reached {value} °C, which is too hot. If the car's own gauge agrees, stop when it's safe and let the engine cool."),
                        "engine", value=round(coolant.high))
     if coolant.high >= 105:
-        return finding("temperature", title, "warn", t("Coolant reached {value} C, which is on the high side. Check the coolant level with the engine cold, and that the fan runs."),
+        return finding("temperature", title, "warn", t("Coolant reached {value} °C, which is on the high side. Check the coolant level with the engine cold, and that the fan runs."),
                        "engine", value=round(coolant.high))
     if coolant.high < WARM_COOLANT:
         if run_time >= COLD_AFTER_SECONDS and stats.seconds["moving"] >= 300:
-            return finding("temperature", title, "warn", t("After {minutes} minutes the coolant has only reached {value} C. A thermostat stuck open is the usual cause, and it costs fuel."),
+            return finding("temperature", title, "warn", t("After {minutes} minutes the coolant has only reached {value} °C. A thermostat stuck open is the usual cause, and it costs fuel."),
                            "engine", minutes=round(run_time / 60), value=round(coolant.high))
         return finding("temperature", title, "unknown", t("The engine is still warming up."), "engine")
-    return finding("temperature", title, "good", t("The engine reached its normal temperature and stayed between {low} and {high} C once warm."),
+    return finding("temperature", title, "good", t("The engine reached its normal temperature and stayed between {low} and {high} °C once warm."),
                    "engine", low=round(max(coolant.low, WARM_COOLANT)), high=round(coolant.high))
 
 
@@ -456,8 +456,8 @@ def check_followup(previous, values=None):
             found.append(finding(key, title, "unknown", t("{code} hasn't shown since {last}, but fault codes were cleared recently. It may come back once the car has run its tests again, so this isn't proof of a fix."),
                                  "status", **days))
         elif case["status"] == "gone" and case["clean_readings"] >= 1:
-            text = (t("{code} was confirmed, was last seen on {last}, and hasn't shown in the {count} reading(s) since.") if case["confirmed"]
-                    else t("{code} was seen but never confirmed. It was last seen on {last}, and hasn't shown in the {count} reading(s) since, so the car has probably dropped it."))
+            text = (t("{code} was confirmed, was last seen on {last}, and hasn't shown since then (readings: {count}).") if case["confirmed"]
+                    else t("{code} was seen but never confirmed. It was last seen on {last}, and hasn't shown since then (readings: {count}), so the car has probably dropped it."))
             found.append(finding(key, title, "good", text, "status", **days))
         elif case["status"] == "pending":
             found.append(finding(key, title, "warn", t("{code} has been pending since {first} and isn't confirmed. If the cause is fixed, it should stop showing within a few drives."), "status", **days))
@@ -546,7 +546,7 @@ def used_car_check(snapshot, values, model_year=None):
 
     failed = [result for result in snapshot.get("test_results") or [] if result.get("state") == "fail"]
     if failed:
-        found.append(finding("failed_tests", t("Self-test results"), "bad", t("{count} detailed self-test result(s) are outside the maker's limits. See the Fault codes page."), "status", count=len(failed)))
+        found.append(finding("failed_tests", t("Self-test results"), "bad", t("Detailed self-test results outside the maker's limits: {count}. See the Fault codes page."), "status", count=len(failed)))
     order = {"bad": 0, "warn": 1, "good": 2, "unknown": 3}
     return sorted(found, key=lambda item: order[item["state"]])
 

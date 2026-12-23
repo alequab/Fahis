@@ -8,61 +8,70 @@
 <style>
   :root {
     color-scheme: dark;
-    --bg: #101418; --panel: #1a2027; --line: #2c343d; --text: #e8edf2; --muted: #93a0ad;
-    --accent: #5cb8ff; --good: #4cc38a; --bad: #ff6b6b;
-    --warn-bg: #5a4410; --warn-line: #a8831f; --warn-text: #ffe08a;
+    --bg: #131b1a; --panel: #1d2827; --line: #35423f; --text: #f3efe4; --muted: #a7b2ad;
+    --accent: #d9b45f; --good: #74c9a3; --bad: #f0786c; --on-bad: #240c09;
+    --warn-bg: #38230f; --warn-line: #96592b; --warn-text: #ffb67d;
+    --good-bg: #15302a; --good-line: #2f6b57; --bad-bg: #3d1f1c; --bad-line: #98483f; --bad-text: #ffd5cf;
+    --primary: #d9b45f; --primary-line: #d9b45f; --primary-hover: #e8c778; --on-primary: #17201f;
+    --select: #243230; --changed: #38230f;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f2f5f3; --panel: #ffffff; --line: #c2ccc7; --text: #17201f; --muted: #4f5e59;
+    --accent: #79570e; --good: #14694a; --bad: #ad2a20; --on-bad: #ffffff;
+    --warn-bg: #ffe9d6; --warn-line: #d08a52; --warn-text: #7c3a06;
+    --good-bg: #dff1e8; --good-line: #83bda3; --bad-bg: #fbe5e2; --bad-line: #d8928a; --bad-text: #86190f;
+    --primary: #17201f; --primary-line: #17201f; --primary-hover: #2c3a38; --on-primary: #ecc777;
+    --select: #e3e9e6; --changed: #ffe9d6;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
   [hidden] { display: none !important; }
-  .shell { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
-  nav { background: var(--panel); border-inline-end: 1px solid var(--line); padding: 16px 10px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
-  .nav-group { color: var(--muted); font-size: 12px; font-weight: 600; padding: 12px 10px 4px; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 650; padding: 0 10px 12px; }
-  nav .brand svg { width: 30px; height: 30px; flex: none; }
-  nav a { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; padding: 8px 10px; border-radius: 8px; margin-bottom: 2px; }
+  .shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100vh; }
+  nav { border-inline-end: 1px solid var(--line); padding: 0 0 16px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .nav-group { color: var(--muted); font-size: 12px; font-weight: 600; padding: 18px 20px 6px; }
+  nav .brand { display: flex; align-items: center; gap: 12px; font-size: 19px; font-weight: 650; padding: 0 20px; height: 65px; border-bottom: 1px solid var(--line); }
+  nav .brand svg { width: 34px; height: 34px; flex: none; }
+  nav a { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; padding: 8px 20px; }
   nav a svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
-  nav a[aria-current="page"] svg { color: var(--accent); }
-  nav a:hover { background: var(--line); }
-  nav a[aria-current="page"] { background: var(--line); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-  [dir="rtl"] nav a[aria-current="page"] { box-shadow: inset -3px 0 0 var(--accent); }
-  main { padding: 16px; max-width: 1100px; width: 100%; margin: 0 auto; min-width: 0; }
-  header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; margin: -16px -16px 16px; padding: 12px 16px; position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 15px; font-weight: 650; color: var(--text); margin: 0 0 10px; }
-  svg.icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+  nav a[aria-current="page"] svg { color: inherit; }
+  nav a:hover { background: var(--select); }
+  nav a[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+  main { max-width: 1480px; width: 100%; min-width: 0; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; padding: 12px 24px; min-height: 65px; position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 24px; font-weight: 650; margin: 0; }
+  h2 { font-size: 17px; font-weight: 650; margin: 0 0 12px; }
+  svg.icon { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: square; stroke-linejoin: miter; display: block; }
   .header-end { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   #status { color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
-  #status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--good); flex: none; }
+  #status::before { content: ""; width: 9px; height: 9px; background: var(--good); flex: none; }
   #status.lost::before { background: var(--bad); }
   #status.off::before { background: var(--muted); }
   #status.lost { color: var(--bad); font-weight: 600; }
-  button, .button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+  button, .button { background: transparent; color: var(--text); border: 1px solid var(--muted); padding: 6px 14px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
   .button:hover { border-color: var(--accent); }
-  .button.primary { background: #17476b; border-color: #2a6c9c; }
+  .button.primary { background: var(--primary); border-color: var(--primary-line); color: var(--on-primary); font-weight: 600; }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  button.primary { background: #17476b; border-color: #2a6c9c; }
+  button.primary { background: var(--primary); border-color: var(--primary-line); color: var(--on-primary); font-weight: 600; }
   button.danger { border-color: var(--bad); color: var(--bad); }
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; min-width: 0; }
-  #waiting { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 12px; }
-  #waiting h2 { font-size: 18px; letter-spacing: 0; text-transform: none; color: var(--text); }
+  input, select { background: var(--panel); color: var(--text); border: 1px solid var(--muted); padding: 7px 10px; font: inherit; min-width: 0; }
+  #waiting h2 { font-size: 24px; }
   #waiting ol { margin: 12px 0 0; padding-inline-start: 20px; }
-  #demo-banner, .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+  #demo-banner, .notice { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); padding: 10px 14px; margin: 0 0 12px; }
   #demo-banner { font-weight: 600; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .tile, section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .tiles { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .tile, section { padding: 20px 24px; }
   .tile .label { color: var(--muted); font-size: 13px; }
-  .tile .number { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .tile .number { font-size: 40px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
   .tile .unit { font-size: 14px; color: var(--muted); font-weight: 400; margin-inline-start: 4px; }
   .tile svg { display: block; width: 100%; height: 36px; margin-top: 6px; }
   .tile polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-  .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-bottom: 12px; align-items: start; }
+  .columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
   .tile .number { display: flex; flex-wrap: wrap; align-items: baseline; }
   .tile .unit { white-space: nowrap; unicode-bidi: isolate; }
-  section { overflow-x: auto; margin-bottom: 12px; }
-  .columns section { margin-bottom: 0; }
+  section { overflow-x: auto; border-bottom: 1px solid var(--line); }
   table { width: 100%; border-collapse: collapse; }
   td { padding-block: 4px; padding-inline-end: 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
   tr:first-child td { border-top: 0; }
@@ -78,7 +87,7 @@
   .good { color: var(--good); font-weight: 600; }
   .bad { color: var(--bad); font-weight: 600; }
   .code { font-weight: 650; unicode-bidi: isolate; direction: ltr; }
-  .intro { color: var(--muted); margin: 0 0 12px; }
+  .intro { color: var(--muted); margin: 0; padding: 14px 24px; border-bottom: 1px solid var(--line); }
   .action { padding: 12px 0; border-top: 1px solid var(--line); }
   .action:first-of-type { border-top: 0; }
   .action-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
@@ -87,18 +96,17 @@
   .fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: end; }
   .fields label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
   .needs, .terminal { color: var(--muted); font-size: 13px; }
-  code { font: 13px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; unicode-bidi: isolate; }
+  code { font: 13px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--panel); border: 1px solid var(--line); padding: 2px 6px; overflow-wrap: anywhere; unicode-bidi: isolate; }
   .small { padding: 2px 8px; font-size: 13px; }
-  .job { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+  .job { border: 1px solid var(--line); padding: 10px 12px; margin-top: 10px; }
   .job-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
   .badge { font-size: 13px; font-weight: 600; }
   .badge.running, .badge.queued { color: var(--accent); }
   .badge.done { color: var(--good); }
   .badge.failed { color: var(--bad); }
-  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, "Cascadia Mono", "Segoe UI", monospace; max-height: 480px; overflow-y: auto; }
+  pre { background: var(--panel); border: 1px solid var(--line); padding: 10px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, "Cascadia Mono", "Segoe UI", monospace; max-height: 480px; overflow-y: auto; }
   .catalog-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .catalog-tools input { flex: 1 1 220px; }
-  .car-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); }
   .car-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .car-actions input { width: 90px; padding: 3px 8px; }
   .local { color: var(--good); font-size: 13px; }
@@ -108,45 +116,46 @@
   .car-sub { color: var(--muted); font-size: 13px; }
   details { margin-top: 6px; }
   summary { cursor: pointer; color: var(--accent); }
-  .alert { background: #4a1f22; border: 1px solid #a8444a; color: #ffd7d9; border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; font-weight: 600; }
+  .alert { background: var(--bad-bg); color: var(--bad-text); border-bottom: 1px solid var(--bad-line); padding: 10px 24px; font-weight: 600; }
   .graph { border-top: 1px solid var(--line); padding: 10px 0; }
   .graph:first-child { border-top: 0; }
-  .graph svg { display: block; width: 100%; height: 110px; margin-top: 6px; background: var(--bg); border-radius: 6px; }
+  .graph svg { display: block; width: 100%; height: 110px; margin-top: 6px; background: var(--panel); }
   .graph polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-  .link { background: none; border: 0; padding: 0; color: var(--bad); font-weight: 650; text-decoration: underline; unicode-bidi: isolate; direction: ltr; }
+  .link { background: var(--bad); color: var(--on-bad); border: 0; padding: 1px 8px; font-weight: 650; unicode-bidi: isolate; direction: ltr; }
   #lookup-form input { flex: 0 1 180px; text-transform: uppercase; }
   #lookup-result h3 { margin: 0 0 6px; font-size: 18px; }
-  #lookup-result h4 { margin: 12px 0 4px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #lookup-result h4 { margin: 20px 0 6px; font-size: 15px; }
+  #lookup-result > p, #lookup-result li { max-width: 75ch; }
   #lookup-result ul, #lookup-result ol { margin: 0; padding-inline-start: 20px; }
   #lookup-result details.repair { border-top: 1px solid var(--line); padding: 8px 0; }
   #lookup-result details.repair summary { cursor: pointer; font-weight: 600; }
   #lookup-result details.repair .dim { margin: 4px 0; }
-  .tag { display: inline-block; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; margin: 4px 0 0; margin-inline-end: 6px; }
+  .tag { display: inline-block; font-size: 13px; border: 1px solid var(--line); padding: 2px 10px; margin: 4px 0 0; margin-inline-end: 6px; }
   .report-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
-  #action-error { color: var(--bad); font-weight: 600; margin: 8px 0 0; }
-  .garage { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .car-card { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; text-align: start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; cursor: pointer; color: var(--text); }
-  .car-card:hover { border-color: var(--accent); }
-  .car-title { font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
+  #action-error { color: var(--bad); font-weight: 600; margin: 0; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+  .garage { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+  .car-card { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; text-align: start; padding: 20px 24px; }
+  .car-card:hover { background: var(--select); }
+  .car-title { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; }
   .car-vin { color: var(--muted); font: 13px Consolas, "Cascadia Mono", monospace; unicode-bidi: isolate; direction: ltr; }
   .car-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-  .pill { display: inline-block; flex: none; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
-  .pill.good { color: var(--good); border-color: #2c6b4f; background: #15291f; }
-  .pill.bad { color: #ffd7d9; border-color: #a8444a; background: #4a1f22; }
+  .pill { display: inline-block; flex: none; padding: 1px 8px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
+  .pill.good { color: var(--good); border-color: var(--good-line); background: var(--good-bg); }
+  .pill.bad { color: var(--on-bad); border-color: var(--bad); background: var(--bad); }
   .pill.warn { color: var(--warn-text); border-color: var(--warn-line); background: var(--warn-bg); }
   .car-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
   .car-stats div { min-width: 0; }
   .car-stats b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .car-stats span { color: var(--muted); font-size: 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-  .chip { color: #ffd7d9; font: 600 13px Consolas, "Cascadia Mono", monospace; background: #4a1f22; border: 1px solid #a8444a; border-radius: 6px; padding: 1px 7px; direction: ltr; unicode-bidi: isolate; }
-  .car-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .chip { color: var(--bad-text); font: 600 13px Consolas, "Cascadia Mono", monospace; background: var(--bad-bg); border: 1px solid var(--bad-line); padding: 1px 7px; direction: ltr; unicode-bidi: isolate; }
+  .car-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
   .car-top h3 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
   .rename { display: flex; gap: 6px; flex-wrap: wrap; }
   .rename input { width: 190px; }
-  .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .stat-tiles .tile b { display: block; font-size: 16px; margin-top: 2px; overflow-wrap: anywhere; }
-  .stat-tiles .pill { border-radius: 8px; margin-top: 4px; }
+  .stat-tiles .pill { margin-top: 4px; }
   .fault { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
   .fault:first-of-type { border-top: 0; }
   .fault .sub { grid-column: 2 / -1; color: var(--muted); font-size: 13px; }
@@ -159,9 +168,9 @@
   .entry-kind { font-weight: 600; }
   .entry-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-inline-start: auto; unicode-bidi: isolate; }
   .log-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
-  #log-lines { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; height: 460px; overflow-y: auto; font: 13px/1.5 Consolas, "Cascadia Mono", "Segoe UI", monospace; padding: 6px 0; }
+  #log-lines { background: var(--panel); border: 1px solid var(--line); height: 460px; overflow-y: auto; font: 13px/1.5 Consolas, "Cascadia Mono", "Segoe UI", monospace; padding: 6px 0; }
   .log-line { display: grid; grid-template-columns: 96px 150px minmax(0, 1fr) 60px; gap: 10px; padding: 1px 10px; }
-  .log-line:hover { background: var(--panel); }
+  .log-line:hover { background: var(--select); }
   .log-time, .log-ms { color: var(--muted); }
   .log-ms { text-align: end; }
   .log-command { color: var(--accent); overflow-wrap: anywhere; }
@@ -179,34 +188,32 @@
   .finding { font-weight: 600; margin: 0 0 8px; }
   .finding.good { color: var(--good); }
   .finding.bad { color: var(--bad); }
-  .unplug { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; border-color: #2c6b4f; background: #15291f; }
+  .unplug { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; background: var(--good-bg); }
   .unplug > div { flex: 1 1 260px; }
-  .unplug h2 { color: var(--good); font-size: 18px; margin: 0 0 4px; }
+  .unplug h2 { color: var(--good); font-size: 24px; margin: 0 0 4px; }
   .unplug p { margin: 0; }
   .unplug-mark { color: var(--good); }
   .unplug svg { width: 36px; height: 36px; color: var(--good); flex: none; }
   body.at-home .shell { grid-template-columns: minmax(0, 1fr); }
   body.at-home nav { display: none; }
-  .home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-bottom: 16px; }
-  .home-card { display: grid; gap: 10px; align-content: start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; color: var(--text); text-decoration: none; transition: border-color .12s, background .12s; }
-  .home-card:hover { border-color: var(--accent); background: #1d2b38; }
+  .home-grid { grid-template-columns: minmax(260px, 1fr) repeat(2, minmax(0, 1.3fr)); }
+  .home-card { display: grid; gap: 12px; grid-template-rows: 1fr auto auto; min-height: 280px; padding: 24px; color: var(--text); text-decoration: none; transition: background-color .15s; }
+  .home-card:hover { background: var(--select); }
   .home-card svg { width: 44px; height: 44px; color: var(--accent); }
-  .home-card b { font-size: 20px; }
+  .home-card b { font-size: 24px; font-weight: 650; line-height: 1.25; }
   .home-card span { color: var(--muted); }
   #copy-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; }
   .copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
   .copy-row b { display: block; }
-  #copies { margin-top: 14px; }
-  .home-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .home-links { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .clear-box { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
   .clear-box summary { color: var(--bad); font-weight: 600; }
-  .ecu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
-  .ecu-grid section { margin-bottom: 0; }
+  .ecu-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
   .ecu-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
   .ecu-head h2 { margin: 0; flex: 1; }
   .ecu-head svg { width: 26px; height: 26px; color: var(--accent); flex: none; }
   .ecu-grid .row span:last-child { unicode-bidi: isolate; direction: ltr; overflow-wrap: anywhere; }
-  .finding-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+  .finding-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
   .finding-row:first-child { border-top: 0; }
   .finding-row .pill { justify-self: start; }
   .finding-row b { display: block; }
@@ -218,28 +225,27 @@
   .item-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
   .item-row .code, .item-row .raw { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
   .item-row .raw { color: var(--muted); font: 12px Consolas, "Cascadia Mono", monospace; }
-  .item-row.changed { background: #2b2410; }
+  .item-row.changed { background: var(--changed); }
   .explorer-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-  .health { display: grid; gap: 14px; border-inline-start: 4px solid var(--good); }
-  .health.attention { border-inline-start-color: var(--bad); }
-  .health-title { font-size: 20px; font-weight: 650; }
-  .health.attention .health-title { color: var(--bad); }
-  .health:not(.attention) .health-title { color: var(--good); }
-  .health-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-  .health-facts b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
+  .health { display: grid; gap: 20px; padding-block: 28px; }
+  .health-title { display: flex; align-items: center; gap: 16px; font-size: 32px; font-weight: 650; line-height: 1.2; }
+  .health-title svg { width: 48px; height: 48px; padding: 9px; flex: none; background: var(--good); color: var(--bg); }
+  .health.attention .health-title { color: var(--text); }
+  .health:not(.attention) .health-title { color: var(--text); }
+  .health-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 0; }
+  .health-facts b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
   .health-facts span { color: var(--muted); font-size: 13px; }
   .health-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .system-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .system-card { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 10px; align-content: start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; color: var(--text); text-decoration: none; transition: border-color .12s, background .12s; }
-  .system-card:hover { border-color: var(--accent); }
-  .system-card[aria-current="true"] { border-color: var(--accent); background: #1d2b38; }
-  .system-card.problem { border-color: #a8444a; }
-  .system-icon { grid-row: span 2; width: 40px; height: 40px; border-radius: 10px; background: var(--line); color: var(--accent); display: grid; place-items: center; }
+  .system-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .system-card { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 4px 12px; align-content: start; padding-block: 18px; padding-inline: 24px 8px; color: var(--text); text-decoration: none; transition: background-color .15s; }
+  .system-card:hover { background: var(--select); }
+  .system-card[aria-current="true"] { background: var(--select); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .system-icon { grid-row: span 2; width: 36px; height: 36px; border: 1px solid var(--line); color: var(--accent); display: grid; place-items: center; }
   .system-icon svg { width: 24px; height: 24px; }
-  .system-card.problem .system-icon { background: #4a1f22; color: #ffd7d9; }
+  .system-card.problem .system-icon { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
   .system-card.empty .system-icon { color: var(--muted); }
   .system-name { font-weight: 650; }
-  .system-card .pill { justify-self: start; font-size: 12px; padding: 1px 8px; }
+  .system-card .pill { justify-self: start; font-size: 12px; padding: 1px 7px; white-space: nowrap; }
   .system-what { grid-column: 1 / -1; color: var(--muted); font-size: 13px; margin-top: 4px; }
   .system-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .system-head h2 { margin: 0; font-size: 18px; }
@@ -249,43 +255,137 @@
   a.system-tag:hover { color: var(--accent); }
   .system-tag svg { width: 15px; height: 15px; }
   .value-group { break-inside: avoid; margin-bottom: 10px; }
-  .value-head { display: flex; align-items: center; gap: 8px; font-weight: 650; padding: 4px 0; color: var(--accent); }
-  .value-head svg { width: 18px; height: 18px; }
+  .value-head { display: flex; align-items: center; gap: 8px; font-weight: 650; padding: 4px 0; }
+  .value-head svg { width: 18px; height: 18px; color: var(--accent); }
   .value-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
   .value-tools input { flex: 1 1 200px; }
   .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .filter-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 11px; font-size: 13px; }
+  .filter-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; font-size: 13px; }
   .filter-chip svg { width: 15px; height: 15px; }
-  .filter-chip[aria-pressed="true"] { background: #17476b; border-color: #2a6c9c; }
+  .filter-chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary-line); color: var(--on-primary); }
   .fault-tags { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; grid-column: 2 / -1; }
   .explain { display: grid; gap: 3px; color: var(--muted); font-size: 13px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  section > p, section > div > p { margin: 8px 0 0; }
+  section > p + div, section > div > p + .row { margin-top: 10px; }
+  section .stat-tiles { gap: 16px 20px; margin-bottom: 0; }
+  section .stat-tiles .tile { background: none; border: 0; padding: 0; }
+  #actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); column-gap: 32px; padding-block: 0; }
+  #actions .action, #actions .action:first-of-type { border-top: 1px solid var(--line); margin-top: -1px; padding: 14px 0; }
+  #actions .action-head { flex-wrap: nowrap; }
+  .section-head:has(+ [hidden]) { margin-bottom: 0; }
+  #lookup-result > div { margin-top: 8px; }
+  #graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px 24px; }
+  #graphs > :empty { display: none; }
+  .graph { border-top: 0; padding: 0; }
+  .section-head .dim { flex: 1; text-align: end; font-variant-numeric: tabular-nums; }
+  #status { font-variant-numeric: tabular-nums; }
+  .button.danger { border-color: var(--bad); color: var(--bad); }
+  button, .button, input, select, nav a, .car-card { transition: background-color .15s, border-color .15s, color .15s; }
+  button.primary:hover:not(:disabled), .button.primary:hover { background: var(--primary-hover); }
+  button.danger:hover:not(:disabled), .button.danger:hover { background: var(--bad-bg); border-color: var(--bad); }
+  button:active:not(:disabled), .button:active { filter: brightness(.9); }
+  input:hover, select:hover { border-color: var(--muted); }
+  summary:focus-visible, #log-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  ::selection { background: var(--primary); color: var(--on-primary); }
+  html { scrollbar-gutter: stable; scrollbar-color: var(--muted) var(--bg); accent-color: var(--accent); caret-color: var(--accent); }
+  nav, pre, #log-lines { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  #theme-toggle { padding: 8px; }
+  #theme-toggle svg { width: 21px; height: 21px; }
+  header .brand { display: none; align-items: center; gap: 10px; font-size: 22px; font-weight: 650; }
+  header .brand svg { width: 40px; height: 40px; }
+  body.at-home header .brand { display: flex; }
+  body.at-home h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body.at-home #risk-note { display: none; }
+  #skip-link { position: fixed; inset-block-start: 8px; inset-inline-start: 8px; z-index: 10; transform: translateY(-200%); }
+  #skip-link:focus { transform: none; }
+  main:focus { outline: 0; }
+  .val.info { color: var(--accent); font-weight: 600; }
+  #status.searching { color: var(--accent); }
+  #status.searching::before { background: var(--accent); }
+  #status .short { display: none; }
+  a.alert { display: block; text-underline-offset: 3px; }
+  a.alert:hover { background: var(--bad); color: var(--on-bad); }
+  body[data-page="overview"] a.alert, body[data-page="faults"] a.alert { display: none; }
+  .link { display: inline-flex; align-items: center; min-height: 26px; }
+  .link:hover:not(:disabled) { filter: brightness(1.12); }
+  a.system-tag { min-height: 28px; }
+  .small { min-height: 32px; }
+  .test-group summary::before { content: ""; border-block: 5px solid transparent; border-inline-start: 8px solid var(--accent); }
+  .test-group[open] summary::before { rotate: 90deg; }
+  [dir="rtl"] .test-group[open] summary::before { rotate: -90deg; }
+  .test-group summary.good { color: var(--good); }
+  .module-name:not(:first-child) { margin-top: 10px; }
+  .test-group summary, .clear-box summary, #lookup-result details.repair summary { padding-block: 6px; }
+  .car-entry { margin: 0; border-top: 1px solid var(--line); }
+  .car-entry summary { padding: 8px 0; color: var(--text); }
+  .car-entry summary::marker { color: var(--accent); }
+  .car-entry summary:hover { color: var(--accent); }
+  .car-entry .local { margin-inline-start: 10px; }
+  .car-entry .car-actions { padding: 2px 0 14px 18px; }
+  [dir="rtl"] .car-entry .car-actions { padding: 2px 18px 14px 0; }
+  .tiles, .system-grid, .ecu-grid, .columns, .home-grid, .home-links, .garage, #cars > .stat-tiles { display: grid; gap: 1px; overflow: hidden; border-bottom: 1px solid var(--line); }
+  :is(.tiles, .system-grid, .ecu-grid, .columns, .home-grid, .home-links, .garage, #cars > .stat-tiles) > * { border: 0; box-shadow: 0 0 0 1px var(--line); }
+  :is(.system-card, .home-card, .car-card, .home-links .button, nav a):focus-visible { outline-offset: -4px; }
+  .page > .notice, #demo-banner, #copy-banner { margin: 0; border-width: 0 0 1px; padding: 10px 24px; }
+  section .intro { padding: 0; border: 0; }
+  .health.attention .health-title svg { background: var(--bad); color: var(--on-bad); }
+  .health-facts > div { padding-inline: 16px; border-inline-start: 1px solid var(--line); }
+  .home-links .button { padding: 16px 24px; }
+  .home-links .button:hover { background: var(--select); }
+  #lookup-result > [dir="ltr"] { width: fit-content; max-width: 75ch; margin-left: 0; margin-right: auto; }
+  .home-mark { display: grid; place-items: center; background: var(--panel); min-height: 280px; }
+  .home-mark svg { width: min(100%, 280px); height: auto; }
+  .home-mark .rule { stroke: var(--line); stroke-width: .04; fill: none; }
+  .home-mark .stroke { fill: var(--accent); }
+  .home-mark .dot { fill: var(--text); }
+  #explorer-map > .test-group { padding: 12px 24px; border-top: 0; border-bottom: 1px solid var(--line); }
+  #explorer-map > p, #cars > p { margin: 0; padding: 16px 24px; }
+  #cars > button { margin: 16px 24px 0; }
+  .tile polyline, .graph polyline { stroke-linejoin: miter; }
+  @media (max-width: 1180px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1000px) {
+    .system-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .home-mark { display: none; }
+    .home-card { min-height: 200px; }
+  }
+  @media (max-width: 480px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-  footer { color: var(--muted); font-size: 13px; padding: 4px 0 16px; }
+  footer { color: var(--muted); font-size: 13px; padding: 16px 24px 24px; }
   footer span { display: block; }
   @media (max-width: 760px) {
-    .shell { grid-template-columns: minmax(0, 1fr); }
-    nav { position: static; height: auto; border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 8px; display: flex; gap: 4px; overflow-x: auto; }
-    nav .brand { display: none; }
-    nav a { white-space: nowrap; margin: 0; }
-    .nav-group { display: none; }
-    header { position: static; }
+    .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+    nav { position: static; height: auto; border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 0; display: flex; overflow-x: auto; }
+    nav .brand, .nav-group { display: none; }
+    nav a { white-space: nowrap; padding: 10px 14px; }
+    header { position: static; padding: 12px 16px; }
+    .header-end { gap: 8px; }
+    #status .long { display: none; }
+    #status .short { display: inline; }
+    section, .tile, .intro, .page > .notice, #demo-banner, #copy-banner, .alert, .car-top, .car-card, .system-card, .home-card, footer { padding-inline: 16px; }
+    #demo-banner, .alert { padding-block: 6px; font-size: 13px; }
+    .home-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .home-links .button { padding: 14px 16px; }
+    .health-title { font-size: 26px; }
+    .finding-row { grid-template-columns: minmax(0, 1fr); }
+    .finding-row .fault-tags { grid-column: 1; }
+    .log-line { grid-template-columns: 96px minmax(0, 1fr) auto; gap: 0 10px; padding-block: 4px; }
+    .log-reply { grid-column: 1 / -1; grid-row: 2; }
+    .log-line.event .log-time { align-self: start; }
+  }
+  @media (max-width: 560px) {
+    .system-grid, .home-grid { grid-template-columns: minmax(0, 1fr); }
+    .home-card { min-height: 0; }
   }
 </style>
 </head>
 <body>
+<button id="skip-link" type="button" data-i18n="Skip to content">Skip to content</button>
 <div class="shell">
   <nav aria-label="Pages">
     <div class="brand">
-      <svg viewBox="0 0 512 512" aria-hidden="true">
-        <rect x="16" y="16" width="480" height="480" rx="108" fill="#14202b"/>
-        <path d="M361 361 L438 438" fill="none" stroke="#2f8fe0" stroke-width="50" stroke-linecap="round"/>
-        <path d="M340.9 357.3 A 145 145 0 1 1 357.3 340.9" fill="none" stroke="#5cb8ff" stroke-width="34" stroke-linecap="round"/>
-        <g fill="none" stroke="#ffffff" stroke-width="27" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="277" cy="224" r="30"/>
-          <path d="M307 226 C 314 288 280 310 226 310 C 186 310 156 294 148 252"/>
-        </g>
-        <circle cx="275" cy="156" r="18" fill="#4cc38a"/>
-      </svg>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx=".75" fill="#17201f"/><path d="M8 4h6v6H8zM10 6v2h2V6zM12 10h2v4H2V9h2v3h8z" fill="#c9a24d" fill-rule="evenodd"/><path d="M10 1h2v2h-2z" fill="#f3efe4"/></svg>
       <span data-i18n="Fahis">Fahis</span>
     </div>
     <a href="#/home" data-page="home"><span data-icon="page_home"></span><span data-i18n="Home">Home</span></a>
@@ -307,12 +407,13 @@
     <a href="#/saved" data-page="saved"><span data-icon="page_saved"></span><span data-i18n="Saved cars">Saved cars</span></a>
     <a href="#/cars" data-page="cars"><span data-icon="page_cars"></span><span data-i18n="Supported cars">Supported cars</span></a>
   </nav>
-  <main>
+  <main tabindex="-1">
     <header>
       <h1 id="page-title" data-i18n="Overview">Overview</h1>
       <div class="header-end">
         <span id="status" data-i18n="Connecting ...">Connecting ...</span>
         <button id="link-button" type="button" class="danger" hidden></button>
+        <button id="theme-toggle" type="button"></button>
         <button id="lang-toggle" type="button">العربية</button>
       </div>
     </header>
@@ -339,12 +440,13 @@
         <li data-i18n="Start the engine, or turn the ignition ON.">Start the engine, or turn the ignition ON.</li>
         <li data-i18n="Turn off Bluetooth on any phone that has connected to the adapter.">Turn off Bluetooth on any phone that has connected to the adapter.</li>
       </ol>
-      <p class="dim" data-i18n="This page keeps trying and fills in by itself once the car answers.">This page keeps trying and fills in by itself once the car answers.</p>
+      <p class="dim" data-i18n="Fahis keeps trying, and connects by itself once the car answers.">Fahis keeps trying, and connects by itself once the car answers.</p>
     </section>
 
     <div class="page" id="page-home" hidden>
       <p class="intro" data-i18n="What would you like to do?">What would you like to do?</p>
       <div class="home-grid">
+        <div class="home-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path class="rule" d="M0 0V16M0 0H16M2 0V16M0 2H16M4 0V16M0 4H16M6 0V16M0 6H16M8 0V16M0 8H16M10 0V16M0 10H16M12 0V16M0 12H16M14 0V16M0 14H16M16 0V16M0 16H16"/><path class="stroke" d="M8 4h6v6H8zM10 6v2h2V6zM12 10h2v4H2V9h2v3h8z" fill-rule="evenodd"/><path class="dot" d="M10 1h2v2h-2z"/></svg></div>
         <a class="home-card" href="#/overview">
           <span data-icon="page_live"></span>
           <b data-i18n="Live monitoring and fault clearing">Live monitoring and fault clearing</b>
@@ -483,7 +585,7 @@
       <section>
         <h2 data-i18n="Adapter status">Adapter status</h2>
         <div class="values" id="device"></div>
-        <p class="needs" data-i18n="An adapter can report any version, so this doesn't prove it's a genuine ELM327 chip.">An adapter can report any version, so this doesn't prove it's a genuine ELM327 chip.</p>
+        <p id="adapter-note" class="needs" data-i18n="An adapter can report any version, so this doesn't prove it's a genuine ELM327 chip.">An adapter can report any version, so this doesn't prove it's a genuine ELM327 chip.</p>
       </section>
     </div>
 
@@ -504,16 +606,18 @@
     <div class="page" id="page-live" hidden>
       <div class="needs-car">
         <section>
-          <h2 data-i18n="Record">Record</h2>
-          <div class="action-head">
+          <div class="section-head">
+            <h2 data-i18n="Record">Record</h2>
             <span id="recording-status" class="dim"></span>
             <button id="recording-button" type="button" class="primary" data-i18n="Start recording">Start recording</button>
           </div>
           <pre id="recording-summary" dir="auto" hidden></pre>
         </section>
         <section>
-          <h2 data-i18n="Graphs">Graphs</h2>
-          <div class="catalog-tools"><select id="graph-add" aria-label="Add a graph"></select></div>
+          <div class="section-head">
+            <h2 data-i18n="Graphs">Graphs</h2>
+            <select id="graph-add" aria-label="Add a graph"></select>
+          </div>
           <div id="graphs"></div>
         </section>
         <section><h2 data-i18n="All live values">All live values</h2><p class="dim" data-i18n="Engine RPM, speed, throttle and load update most often. Other values take turns, so they can be a little older.">Engine RPM, speed, throttle and load update most often. Other values take turns, so they can be a little older.</p>
@@ -542,6 +646,7 @@
                 <label><span data-i18n="Type CLEAR to confirm">Type CLEAR to confirm</span><input id="clear-answer" type="text" dir="ltr" autocomplete="off"></label>
                 <button id="clear-button" type="button" class="danger" data-needs-connection="1" data-i18n="Clear fault codes">Clear fault codes</button>
               </div>
+              <p id="clear-error" class="bad" role="alert" hidden></p>
             </details>
             <div class="explain">
               <span data-i18n="Pending: seen once, and the car is waiting to see it again before confirming it.">Pending: seen once, and the car is waiting to see it again before confirming it.</span>
@@ -578,9 +683,9 @@
     <div class="page" id="page-commands" hidden>
       <p class="intro" data-i18n="Run a command on the connected car and see its result here.">Run a command on the connected car and see its result here.</p>
       <p class="notice" id="commands-offline" hidden data-i18n="Connect to a car to run these commands.">Connect to a car to run these commands.</p>
-      <section id="actions"></section>
       <p id="action-error" role="alert" hidden></p>
       <section><h2 data-i18n="Results">Results</h2><div id="jobs"></div></section>
+      <section id="actions"></section>
       <section>
         <h2 data-i18n="Terminal only">Terminal only</h2>
         <p class="intro" data-i18n="The adapter serves one program at a time. Stop this app with Ctrl+C before running a command in a terminal, or the adapter won't be found.">The adapter serves one program at a time. Stop this app with Ctrl+C before running a command in a terminal, or the adapter won't be found.</p>
@@ -646,7 +751,7 @@
 
     <footer>
       <span data-i18n="Standard OBD-II data only: ABS, airbag and body modules usually need other tools. Don't watch this page while driving.">Standard OBD-II data only: ABS, airbag and body modules usually need other tools. Don't watch this page while driving.</span>
-      <span data-i18n="Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage to your car, adapter or data.">Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage to your car, adapter or data.</span>
+      <span id="risk-note" data-i18n="Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage to your car, adapter or data.">Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage to your car, adapter or data.</span>
       <span id="english-note" hidden data-i18n="Some fault code descriptions are only available in English.">Some fault code descriptions are only available in English.</span>
     </footer>
   </main>
@@ -676,6 +781,8 @@ const ICONS = {
   page_explorer: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
   page_check: "M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5",
   page_home: "M3 11l9-8 9 8M5 9.5V21h14V9.5M10 21v-6h4v6",
+  theme_light: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4",
+  theme_dark: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   safe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6",
   page_overview: "M4 18a9.5 9.5 0 1 1 16 0M12 14l4-5M12 14v.01",
   page_systems: "M3 16v-3l2-5a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l2 5v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM5.5 12.5h13M7 17v2M17 17v2",
@@ -729,6 +836,7 @@ const history = {};
 let language = "en";
 let translations = {};
 let catalogCars = [];
+let openCatalogCar = null;
 let connected = false;
 let lastState = null;
 let lastJobs = "";
@@ -764,6 +872,19 @@ function savedLanguage() {
 
 function saveLanguage(value) {
   try { localStorage.setItem("language", value); } catch (error) { /* the choice just won't be remembered */ }
+}
+
+function showTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const button = document.getElementById("theme-toggle");
+  const label = tr(theme === "light" ? "Dark theme" : "Light theme");
+  button.replaceChildren(icon(theme === "light" ? "theme_dark" : "theme_light"));
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+
+function savedTheme() {
+  try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch (error) { return "dark"; }
 }
 
 function el(tag, text, className) {
@@ -805,6 +926,7 @@ async function setLanguage(value) {
   document.querySelectorAll("[data-i18n-placeholder]").forEach(node => { node.placeholder = tr(node.dataset.i18nPlaceholder); });
   document.getElementById("english-note").hidden = value !== "ar";
   document.getElementById("lang-toggle").textContent = value === "ar" ? "English" : "العربية";
+  showTheme(document.documentElement.dataset.theme || savedTheme());
   lastJobs = lastCars = "";
   drawn.clear();
   logEntries = [];
@@ -812,7 +934,7 @@ async function setLanguage(value) {
   fill(document.getElementById("log-lines"), []);
   document.getElementById("action-error").hidden = true;
   // Messages from the last button press are in the old language, so they go rather than stay half translated.
-  for (const note of ["ecu-note", "check-note", "copy-note", "explore-note"]) document.getElementById(note).hidden = true;
+  for (const note of ["ecu-note", "check-note", "copy-note", "explore-note", "clear-error"]) document.getElementById(note).hidden = true;
   renderActions();
   renderCatalog();
   showPage();
@@ -839,11 +961,17 @@ function openSystem() {
 function showPage() {
   const page = currentPage();
   document.body.classList.toggle("at-home", page === "home");
+  document.body.dataset.page = page;
   document.querySelectorAll(".page").forEach(node => { node.hidden = node.id !== `page-${page}`; });
   document.querySelectorAll("nav a").forEach(link => {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
+  const menu = document.querySelector("nav"), current = menu.querySelector("[aria-current]");
+  if (current && menu.scrollWidth > menu.clientWidth) {
+    const link = current.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    menu.scrollLeft += link.left + link.width / 2 - box.left - box.width / 2;
+  }
   const title = tr(PAGES[page]);
   document.getElementById("page-title").textContent = title;
   document.title = `${title} - ${tr("Fahis")}`;
@@ -874,11 +1002,17 @@ function showPage() {
 function updateConnectionViews() {
   const needsCar = ["overview", "systems", "ecu", "analysis", "check", "live", "faults"].includes(currentPage());
   const off = lastState && lastState.link === "off";
-  document.getElementById("waiting").hidden = connected || !needsCar || off;
+  const showSteps = needsCar || (currentPage() === "home" && lastState);
+  document.getElementById("waiting").hidden = connected || !showSteps || off;
   document.querySelectorAll(".needs-car").forEach(node => { node.hidden = !connected; });
   document.getElementById("commands-offline").hidden = connected;
   document.querySelectorAll("[data-needs-connection]").forEach(node => { node.disabled = !connected; });
   document.querySelectorAll(".read-car").forEach(node => { node.disabled = !connected; });
+}
+
+function steppedLine(points) {
+  return points.flatMap(([x, y], i) => i ? [[x, points[i - 1][1]], [x, y]] : [[x, y]])
+    .map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
 }
 
 function sparkline(values) {
@@ -889,8 +1023,7 @@ function sparkline(values) {
   if (values.length > 1) {
     const low = Math.min(...values), high = Math.max(...values), span = high - low || 1;
     const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("points", values.map((v, i) =>
-      `${(i / (HISTORY - 1) * 100).toFixed(1)},${(27 - (v - low) / span * 24).toFixed(1)}`).join(" "));
+    line.setAttribute("points", steppedLine(values.map((v, i) => [i / (HISTORY - 1) * 100, 27 - (v - low) / span * 24])));
     svg.append(line);
   }
   return svg;
@@ -925,7 +1058,7 @@ function codeNodes(state) {
   for (const [label, modules] of Object.entries(state.codes)) {
     const found = Object.entries(modules).flatMap(([h, codes]) => codes.map(c => ({...c, module: h})));
     const answered = Object.keys(modules).length;
-    nodes.push(row(label, tr("{count} code(s), {modules} module(s) answered", {count: found.length, modules: answered}),
+    nodes.push(row(label, tr("Codes: {count}, modules answering: {modules}", {count: found.length, modules: answered}),
                    found.length ? "bad" : "dim"));
     for (const c of found) {
       const line = el("div");
@@ -1018,15 +1151,21 @@ function renderTests(groups) {
   }));
 }
 
-function renderMonitors(monitors) {
-  const nodes = [];
-  for (const [header, status] of Object.entries(monitors)) {
-    nodes.push(el("div", tr("Module {header}", {header}), "dim"));
-    for (const [name, done] of status.tests) {
-      nodes.push(row(name, tr(done ? "Finished" : "Not finished"), done ? "good" : "dim"));
-    }
+function selfTestNodes(tests, id) {
+  const nodes = tests.filter(([, done]) => !done).map(([name]) => row(name, tr("Not finished"), "dim"));
+  const finished = tests.filter(([, done]) => done);
+  if (finished.length) {
+    const box = kept(el("details", undefined, "test-group"), `self-tests-${id}`);
+    box.append(el("summary", tr("Finished: {count}", {count: finished.length}), "good"),
+               ...finished.map(([name]) => row(name, tr("Finished"), "good")));
+    nodes.push(box);
   }
-  fill(document.getElementById("monitors"), nodes);
+  return nodes;
+}
+
+function renderMonitors(monitors) {
+  fillIfChanged("monitors", JSON.stringify([monitors, language]), () => Object.entries(monitors).flatMap(([header, status]) =>
+    [el("div", tr("Module {header}", {header}), "dim module-name"), ...selfTestNodes(status.tests, header)]));
 }
 
 function renderVehicle(state) {
@@ -1075,7 +1214,7 @@ function maskedVin(vin) {
 function carPill(car) {
   if (car.light === null || car.light === undefined) return el("span", tr("Not checked yet"), "pill");
   if (car.light) return el("span", tr("Check engine light is ON"), "pill bad");
-  if (car.codes && car.codes.length) return el("span", tr("{count} code(s)", {count: car.codes.length}), "pill warn");
+  if (car.codes && car.codes.length) return el("span", tr("Codes: {count}", {count: car.codes.length}), "pill warn");
   return el("span", tr("No faults found"), "pill good");
 }
 
@@ -1125,12 +1264,12 @@ function connectionEntry(item) {
   const head = el("summary");
   head.append(el("span", tr("Connection"), "entry-kind"), el("span", duration(item.seconds), "dim"));
   if (item.light) head.append(el("span", tr("Check engine light is ON"), "pill bad"));
-  else if (item.codes && item.codes.length) head.append(el("span", tr("{count} code(s)", {count: item.codes.length}), "pill warn"));
+  else if (item.codes && item.codes.length) head.append(el("span", tr("Codes: {count}", {count: item.codes.length}), "pill warn"));
   head.append(el("span", shortTime(item.started), "entry-time"));
   const shown = (value, unit) => value === null || value === undefined ? "-" : `${Math.round(value * 10) / 10} ${tr(unit)}`.trim();
   const list = el("div", undefined, "values");
   list.append(row(tr("Top speed"), shown(item.top_speed, "km/h")), row(tr("Highest engine RPM"), shown(item.top_rpm, "rpm")),
-              row(tr("Highest coolant temp"), shown(item.top_coolant, "C")),
+              row(tr("Highest coolant temp"), shown(item.top_coolant, "°C")),
               row(tr("Lowest voltage"), shown(item.low_volts, "V")), row(tr("Highest voltage"), shown(item.high_volts, "V")),
               row(tr("Updates read"), String(item.updates ?? "-")), row(tr("Adapter"), item.adapter || "-"));
   if (item.method !== null && item.method !== undefined) {
@@ -1258,7 +1397,7 @@ async function renderCarPage(key, summary) {
     link.addEventListener("click", () => openLookup(fault.code));
     line.append(link, el("span", fault.description),
                 el("span", tr(fault.present ? "Present now" : "Not present now"), fault.present ? "pill bad" : "pill"),
-                el("span", tr("First seen {first}, last seen {last}, seen {times} time(s)",
+                el("span", tr("First seen {first}, last seen {last}, times seen: {times}",
                               {first: shortTime(fault.first_seen), last: shortTime(fault.last_seen), times: fault.times}), "sub"));
     const tags = el("div", undefined, "fault-tags");
     const pattern = FAULT_PATTERNS[fault.pattern];
@@ -1479,8 +1618,7 @@ function renderGraphs(values) {
     svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("aria-hidden", "true");
     const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("points", past.map((value, i) =>
-      `${(i / (GRAPH_HISTORY - 1) * 100).toFixed(2)},${(37 - (value - low) / span * 34).toFixed(2)}`).join(" "));
+    line.setAttribute("points", steppedLine(past.map((value, i) => [i / (GRAPH_HISTORY - 1) * 100, 37 - (value - low) / span * 34])));
     svg.append(line);
     const range = el("div", tr("lowest {low}, highest {high}", {low: Math.round(low * 10) / 10, high: Math.round(high * 10) / 10}), "needs");
     node.append(head, svg, range);
@@ -1544,8 +1682,9 @@ async function runLookup(code) {
   error.hidden = true;
   try {
     const data = await api("GET", "/api/dtc", {code, lang: language});
-    const nodes = [el("h3", `${data.code}: ${data.title}`)];
-    nodes[0].dir = "auto";
+    const heading = el("h3");
+    heading.append(el("bdi", data.code, "code"), " ", el("bdi", data.title));
+    const nodes = [heading];
     if (data.oem.length) {
       nodes.push(el("h4", tr("Manufacturer meaning")));
       const list = el("ul");
@@ -1615,11 +1754,11 @@ function systemStatus(system) {
   const now = system.faults.filter(fault => fault.now).length;
   const past = system.faults.length - now;
   const outside = system.results.flatMap(group => group.tests).filter(test => test.state === "fail").length;
-  if (now) return [tr("{count} fault(s)", {count: now}), "pill bad", "problem"];
+  if (now) return [tr("Faults: {count}", {count: now}), "pill bad", "problem"];
   if (outside) return [tr("{count} outside limits", {count: outside}), "pill warn", ""];
-  if (past) return [tr("{count} past fault(s)", {count: past}), "pill warn", ""];
-  if (system.values.length) return [tr("{count} reading(s)", {count: system.values.length}), "pill", ""];
-  if (system.checks.length) return [tr("{count} self-test(s)", {count: system.checks.length}), "pill", ""];
+  if (past) return [tr("Past faults: {count}", {count: past}), "pill warn", ""];
+  if (system.values.length) return [tr("Readings: {count}", {count: system.values.length}), "pill", ""];
+  if (system.checks.length) return [tr("Self-tests: {count}", {count: system.checks.length}), "pill", ""];
   return [tr("Nothing reported"), "pill", "empty"];
 }
 
@@ -1718,7 +1857,7 @@ function renderEcus(ecus) {
       card.append(row(tr("Last answered"), tr("{seconds} seconds ago", {seconds: ecu.quiet}), ecu.quiet > 30 ? "warn" : ""));
     }
     for (const item of ecu.rows) card.append(row(item.label, item.text));
-    const faults = el("a", ecu.faults.length ? tr("{count} fault(s)", {count: ecu.faults.length}) : tr("See fault codes"), ecu.faults.length ? "button danger" : "button");
+    const faults = el("a", ecu.faults.length ? tr("Faults: {count}", {count: ecu.faults.length}) : tr("See fault codes"), ecu.faults.length ? "button danger" : "button");
     faults.href = "#/faults";
     faults.style.marginTop = "10px";
     card.append(faults);
@@ -1729,26 +1868,29 @@ function renderEcus(ecus) {
 
 const FINDING_STATES = {bad: ["Check this", "pill bad"], warn: ["Worth a look", "pill warn"], good: ["Looks fine", "pill good"], unknown: ["Not enough data yet", "pill"]};
 
-function findingRow(item) {
+function findingRow(item, showSystem = true) {
   const line = el("div", undefined, "finding-row");
   const [label, tone] = FINDING_STATES[item.state];
   const about = el("div");
   about.append(el("b", item.title), el("span", item.text, item.state === "unknown" ? "dim" : ""));
-  const tags = el("div", undefined, "fault-tags");
-  tags.append(systemTag(item.system));
-  line.append(el("span", tr(label), tone), about, tags);
+  line.append(el("span", tr(label), tone), about);
+  if (showSystem) {
+    const tags = el("div", undefined, "fault-tags");
+    tags.append(systemTag(item.system));
+    line.append(tags);
+  }
   return line;
 }
 
 function renderCarCheck(check) {
-  const summary = check.bad ? tr("{count} thing(s) to check before buying", {count: check.bad + check.warn})
-    : check.warn ? tr("{count} thing(s) worth asking about", {count: check.warn}) : tr("No warning signs found");
+  const summary = check.bad ? tr("Things to check before buying: {count}", {count: check.bad + check.warn})
+    : check.warn ? tr("Things worth asking about: {count}", {count: check.warn}) : tr("No warning signs found");
   document.getElementById("check-summary").textContent = summary;
-  fillIfChanged("check-findings", JSON.stringify([check.findings, language]), () => check.findings.map(findingRow));
+  fillIfChanged("check-findings", JSON.stringify([check.findings, language]), () => check.findings.map(item => findingRow(item, false)));
 }
 
 function renderAnalysis(analysis) {
-  fillIfChanged("findings", JSON.stringify([analysis.findings, language]), () => analysis.findings.map(findingRow));
+  fillIfChanged("findings", JSON.stringify([analysis.findings, language]), () => analysis.findings.map(item => findingRow(item)));
   document.getElementById("moments-section").hidden = !analysis.moments.length;
   fillIfChanged("moments", JSON.stringify([analysis.moments, language]), () => analysis.moments.map(moment => {
     const line = el("div", undefined, "finding-row");
@@ -1781,7 +1923,7 @@ function renderEcuTools(tools) {
     const box = el("details", undefined, "test-group");
     box.open = true;
     const found = tools.items[header];
-    box.append(el("summary", `${tr("Computer {header}", {header})} · ${tr("{count} item(s)", {count: found.length})}`));
+    box.append(el("summary", `${tr("Computer {header}", {header})} · ${tr("Items: {count}", {count: found.length})}`));
     if (!found.length) box.append(el("p", tr("It shared no identity items."), "dim"));
     for (const item of found) box.append(row(`${item.item} ${item.label}`, item.text));
     return box;
@@ -1834,7 +1976,7 @@ function renderExplorer(found) {
       const chip = el("button", tr(state === "all" ? "All" : EXPLORER_STATES[state][0]), "filter-chip");
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(state === explorerFilter));
-      chip.addEventListener("click", () => { explorerFilter = state; renderExplorer(found); });
+      chip.addEventListener("click", () => { explorerFilter = state; redraw(); });
       filters.append(chip);
     }
     head.append(filters);
@@ -1888,8 +2030,14 @@ function renderHealth(state) {
     const faultsLink = Object.assign(el("a", tr("See fault codes"), attention ? "button primary" : "button"), {href: "#/faults"});
     const systemsLink = Object.assign(el("a", tr("Explore car systems"), attention ? "button" : "button primary"), {href: "#/systems"});
     actions.append(faultsLink, systemsLink, Object.assign(el("a", tr("See the analysis"), "button"), {href: "#/analysis"}));
-    return [el("div", tr(attention ? "Needs attention" : "No faults reported"), "health-title"), facts, actions];
+    const title = el("div", undefined, "health-title");
+    title.append(icon(attention ? "page_faults" : "safe"), el("span", tr(attention ? "Needs attention" : "No faults reported")));
+    return [title, facts, actions];
   });
+}
+
+function redraw() {
+  if (lastState && lastState.connected && stateLanguage === language) render(lastState);
 }
 
 function renderValueFilter(state) {
@@ -1904,7 +2052,7 @@ function renderValueFilter(state) {
     chip.append(el("span", tr(id === "all" ? "All" : SYSTEM_NAMES[id])));
     chip.addEventListener("click", () => {
       valueFilter = id;
-      render(lastState);
+      redraw();
     });
     return chip;
   }));
@@ -2023,7 +2171,8 @@ function renderLink(state) {
   const stopping = state.link === "stopping";
   button.hidden = off || Boolean(state.copy);
   button.disabled = stopping;
-  button.textContent = tr(stopping ? "Disconnecting ..." : "Disconnect");
+  button.textContent = stopping ? tr("Disconnecting ...") : tr(state.searching ? "Stop looking" : "Disconnect");
+  button.className = state.searching ? "" : "danger";
   document.getElementById("unplug").hidden = !off;
   if (off || stopping) document.getElementById("link-error").hidden = true;
 }
@@ -2039,31 +2188,45 @@ async function changeLink(path) {
   }
 }
 
+function showStatus(tone, text, short = text) {
+  const status = document.getElementById("status");
+  status.className = tone;
+  status.replaceChildren(el("span", text, "long"), el("span", short, "short"));
+}
+
+function alertNode(text) {
+  if (text !== tr("The check engine light is on. See the Fault codes page.")) return el("div", text, "alert");
+  const link = el("a", text, "alert");
+  link.href = "#/faults";
+  return link;
+}
+
 function render(state) {
   lastState = state;
   connected = state.connected;
   renderLink(state);
   renderCopyState(state);
-  const status = document.getElementById("status");
   renderSavedCars(state.cars);
   fill(document.getElementById("device"), state.device.map(item => row(item.label, item.text, item.tone)));
+  document.getElementById("adapter-note").hidden = !state.device.some(item => item.label === tr("Reported version"));
   updateConnectionViews();
   // Only changed when the alerts change, so a screen reader announces each one once rather than every second.
-  fillIfChanged("alerts", JSON.stringify([state.alerts, language]), () => (state.alerts || []).map(text => el("div", text, "alert")));
+  fillIfChanged("alerts", JSON.stringify([state.alerts, language]), () => (state.alerts || []).map(alertNode));
   if (state.session !== shownSession) {
     // A different car or copy, so the last one's history mustn't run on into its graphs.
     shownSession = state.session;
     for (const store of [history, graphData]) for (const key of Object.keys(store)) delete store[key];
   }
   if (!state.connected) {
-    status.textContent = tr(state.link === "off" ? "Disconnected" : "Not connected");
-    status.className = state.link === "off" ? "off" : "lost";
+    if (state.link === "off") showStatus("off", tr("Disconnected"));
+    else if (state.searching) showStatus("searching", tr("Looking for the adapter ..."), tr("Not connected"));
+    else showStatus("searching", tr("Connecting ..."));
     document.getElementById("waiting-message").textContent = state.message;
     document.getElementById("demo-banner").hidden = true;
     return;
   }
-  status.textContent = state.link === "stopping" ? tr("Disconnecting ...") : tr("Connected, updated {time}", {time: state.time});
-  status.className = "";
+  if (state.link === "stopping") showStatus("", tr("Disconnecting ..."));
+  else showStatus("", tr("Connected, updated {time}", {time: state.time}), tr("Connected"));
   document.getElementById("demo-banner").hidden = !state.demo;
   renderHealth(state);
   renderAnalysis(state.analysis);
@@ -2085,8 +2248,7 @@ function render(state) {
   renderGraphs(state.values);
   renderRecording(state.recording);
   document.getElementById("this-drive-section").hidden = !state.this_drive.length;
-  fill(document.getElementById("this-drive"), state.this_drive.map(([name, done]) =>
-    row(name, tr(done ? "Finished" : "Not finished"), done ? "good" : "dim")));
+  fillIfChanged("this-drive", JSON.stringify([state.this_drive, language]), () => selfTestNodes(state.this_drive, "drive"));
   document.getElementById("more-section").hidden = !state.more.length;
   fill(document.getElementById("more"), groupedValues(state.more, item => row(item.name, item.text)));
   document.getElementById("raw-section").hidden = !state.raw.length;
@@ -2116,11 +2278,26 @@ async function runAction(action, params) {
   }
 }
 
+async function clearCodes(input, error) {
+  error.hidden = true;
+  try {
+    await post("/api/run", {action: "clear", params: {answer: input.value.trim()}});
+  } catch (problem) {
+    error.textContent = problem.message;
+    error.hidden = false;
+    input.focus();
+    return;
+  }
+  input.value = "";
+  location.hash = "#/commands";
+  await refreshJobs();
+}
+
 function renderActions() {
   fill(document.getElementById("actions"), ACTIONS.map(action => {
     const node = el("div", undefined, "action");
     const head = el("div", undefined, "action-head");
-    const run = el("button", tr("Run"), action.danger ? "danger" : "primary");
+    const run = el("button", tr("Run"), action.danger ? "danger" : "");
     run.type = "button";
     run.dataset.needsConnection = "1";
     run.disabled = !connected;
@@ -2141,12 +2318,12 @@ function renderActions() {
     } else if (action.id === "clear") {
       const answer = labelledInput(tr("Type CLEAR to confirm"), "text", "");
       answer.input.autocomplete = "off";
+      const error = el("p", undefined, "bad");
+      error.setAttribute("role", "alert");
+      error.hidden = true;
       fields.append(answer.label);
-      node.append(fields);
-      run.addEventListener("click", async () => {
-        await runAction("clear", {answer: answer.input.value.trim()});
-        answer.input.value = "";
-      });
+      node.append(fields, error);
+      run.addEventListener("click", () => clearCodes(answer.input, error));
     } else {
       run.addEventListener("click", () => runAction(action.id));
     }
@@ -2269,43 +2446,56 @@ function renderCatalog() {
                                             && words.every(word => car.name.toLowerCase().includes(word)));
   const shown = matches.slice(0, CATALOG_LIMIT);
   let count = tr("{count} of {total} cars", {count: matches.length, total: catalogCars.length});
-  if (matches.length > CATALOG_LIMIT) count += ` ${tr("Showing the first {count}. Search to narrow the list.", {count: CATALOG_LIMIT})}`;
+  if (matches.length > CATALOG_LIMIT) count += ` · ${tr("Showing the first {count}. Search to narrow the list.", {count: CATALOG_LIMIT})}`;
   document.getElementById("catalog-count").textContent = count;
-  fill(document.getElementById("catalog"), shown.map(car => {
-    const node = el("div", undefined, "car-row");
-    const name = el("span", car.name.replaceAll("-", " "));
-    name.dir = "ltr";
-    const actions = el("div", undefined, "car-actions");
-    if (car.local) {
-      actions.append(el("span", tr("On this laptop"), "local"));
-    } else {
-      const get = el("button", tr("Download profile"), "small");
-      get.type = "button";
-      get.addEventListener("click", async () => {
-        get.disabled = true;
-        try {
-          await post("/api/download", {name: car.name});
-          location.hash = "#/commands";
-          refreshJobs();
-        } catch (problem) {
-          get.disabled = false;
-          get.textContent = problem.message;
-        }
-      });
-      actions.append(get);
-    }
-    const year = el("input");
-    year.type = "number";
-    year.placeholder = tr("Year");
-    year.setAttribute("aria-label", tr("Model year (optional)"));
-    const read = el("button", tr("Read on car"), "small read-car");
-    read.type = "button";
-    read.disabled = !connected;
-    read.addEventListener("click", () => runAction("profile", {name: car.name, year: year.value.trim()}));
-    actions.append(year, read);
-    node.append(name, actions);
-    return node;
-  }));
+  fill(document.getElementById("catalog"), shown.map(catalogRow));
+}
+
+function catalogRow(car) {
+  const node = el("details", undefined, "car-entry");
+  node.name = "catalog-car";
+  const name = el("bdi", car.name.replaceAll("-", " "));
+  const head = el("summary");
+  head.append(name);
+  if (car.local) head.append(el("span", tr("On this laptop"), "local"));
+  node.append(head);
+  node.addEventListener("toggle", () => {
+    if (node.open) openCatalogCar = car.name;
+    else if (openCatalogCar === car.name) openCatalogCar = null;
+    if (node.open && !node.querySelector(".car-actions")) node.append(catalogActions(car));
+  });
+  node.open = openCatalogCar === car.name;
+  return node;
+}
+
+function catalogActions(car) {
+  const actions = el("div", undefined, "car-actions");
+  if (!car.local) {
+    const get = el("button", tr("Download profile"), "small");
+    get.type = "button";
+    get.addEventListener("click", async () => {
+      get.disabled = true;
+      try {
+        await post("/api/download", {name: car.name});
+        location.hash = "#/commands";
+        refreshJobs();
+      } catch (problem) {
+        get.disabled = false;
+        get.textContent = problem.message;
+      }
+    });
+    actions.append(get);
+  }
+  const year = el("input");
+  year.type = "number";
+  year.placeholder = tr("Year");
+  year.setAttribute("aria-label", tr("Model year (optional)"));
+  const read = el("button", tr("Read on car"), "small read-car");
+  read.type = "button";
+  read.disabled = !connected;
+  read.addEventListener("click", () => runAction("profile", {name: car.name, year: year.value.trim()}));
+  actions.append(year, read);
+  return actions;
 }
 
 async function loadReports() {
@@ -2383,6 +2573,11 @@ document.getElementById("lang-toggle").addEventListener("click", () => {
   saveLanguage(next);
   setLanguage(next);
 });
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  showTheme(next);
+  try { localStorage.setItem("theme", next); } catch (error) {}
+});
 document.getElementById("scan-button").addEventListener("click", () => runAction("scan"));
 document.getElementById("copy-save").addEventListener("click", async () => {
   try {
@@ -2441,15 +2636,15 @@ document.getElementById("check-save").addEventListener("click", async () => {
   }
   note.hidden = false;
 });
-document.getElementById("clear-button").addEventListener("click", async () => {
-  const answer = document.getElementById("clear-answer");
-  const typed = answer.value.trim();
-  answer.value = "";
-  await runAction("clear", {answer: typed});
+document.getElementById("clear-button").addEventListener("click", () => clearCodes(document.getElementById("clear-answer"), document.getElementById("clear-error")));
+document.getElementById("skip-link").addEventListener("click", () => {
+  const main = document.querySelector("main");
+  main.focus({preventScroll: true});
+  window.scrollTo(0, 0);
 });
 document.getElementById("link-button").addEventListener("click", () => changeLink("/api/disconnect"));
 document.getElementById("connect-button").addEventListener("click", () => changeLink("/api/connect"));
-document.getElementById("value-search").addEventListener("input", () => { if (lastState && lastState.connected) render(lastState); });
+document.getElementById("value-search").addEventListener("input", redraw);
 document.querySelectorAll("[data-icon]").forEach(node => node.replaceWith(icon(node.dataset.icon)));
 document.getElementById("recording-button").addEventListener("click", toggleRecording);
 document.getElementById("graph-add").addEventListener("change", event => {
@@ -2462,9 +2657,16 @@ document.getElementById("lookup-form").addEventListener("submit", event => {
 });
 document.getElementById("catalog-search").addEventListener("input", renderCatalog);
 document.getElementById("catalog-make").addEventListener("change", renderCatalog);
-window.addEventListener("hashchange", showPage);
+let pageShown = currentPage();
+window.addEventListener("hashchange", () => {
+  if (currentPage() !== pageShown) window.scrollTo(0, 0);
+  pageShown = currentPage();
+  showPage();
+});
 
 async function start() {
+  showTheme(savedTheme());
+  document.querySelector("header").prepend(document.querySelector("nav .brand").cloneNode(true));
   try {
     const data = await setLanguage(savedLanguage() || "en");
     if (!savedLanguage() && data.default !== "en") await setLanguage(data.default);
