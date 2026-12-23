@@ -1,6 +1,6 @@
 # Code notes
 
-Notes on why the code does what it does, and what was seen on real cars and adapters, grouped by file, then by function or constant.
+Notes on why the code does what it does, and what was seen on real cars and a real adapter, grouped by file, then by function or constant.
 
 ## bridge.py
 
@@ -420,6 +420,10 @@ Notes on why the code does what it does, and what was seen on real cars and adap
 
 - On a tested car the adapter read about 1 V higher than the car's own module, across several drives.
 
+### `run_explore_again`
+
+- `last`: Each terminal command is a new run, so the map comes from the saved car. Demo mode and car copies never read a real car's map.
+
 ### `run_clear`
 
 - The web app asks for the typed confirmation before it queues this command.
@@ -666,4 +670,5 @@ Notes on why the code does what it does, and what was seen on real cars and adap
 
 - Builds the Windows installer. Needs the Setup steps from the README first, including Rust.
 - The installer ends up in src-tauri\target\release\bundle\nsis.
+- `build clean`: Use it after changing the icon files. A normal build can miss the change and keep the old icon in the program.
 - `--add-data`: Only the profile files meant for release are listed, so a developer's downloads stay out of it.

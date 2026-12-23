@@ -2861,6 +2861,25 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OBDError):
             await obd_tool.run_explore_again(ELM(ExplorerCar()), None)
 
+    async def test_read_again_in_a_new_terminal_run_uses_the_saved_map(self):
+        vehicle = {"VIN": {"7E8": "KNAAA000AHT000000"}}
+        car, output = ExplorerCar(), io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(garage, "CARS_DIR", Path(folder) / "cars"), \
+                mock.patch.object(obd_tool, "REPORT_DIR", Path(folder) / "reports"), contextlib.redirect_stdout(output):
+            garage.remember_connection(vehicle, "ELM327 v2.1", "CAN")
+            first = ELM(car)
+            first.vehicle = vehicle
+            await obd_tool.run_explore(first, None)
+            car.door = 0x01
+            second = ELM(car)
+            second.vehicle = vehicle
+            await obd_tool.run_explore_again(second, None)
+            demo_car = ELM(car)
+            demo_car.demo, demo_car.vehicle = True, vehicle
+            with self.assertRaises(OBDError):
+                await obd_tool.run_explore_again(demo_car, None)
+        self.assertIn("Items changed since the last read: 1", output.getvalue())
+
     async def test_read_again_with_the_car_switched_off_keeps_the_map(self):
         car = ExplorerCar()
         elm = ELM(car)

@@ -2708,7 +2708,9 @@ async def run_explore_deep(elm, args):
 
 async def run_explore_again(elm, _):
     """Read again every item that answered last time, and show which changed, such as after opening a door."""
-    last = getattr(elm, "explorer", None)
+    last = elm.explorer
+    if last is None and not elm.demo:
+        last = garage.load_car(garage.car_key(elm.vehicle or {})).get("explorer")
     if not last or not last.get("modules"):
         raise OBDError("Map the car's computers first, then read again to compare.")
     found = await car_explorer.read_again(elm, last)

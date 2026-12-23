@@ -79,6 +79,10 @@
 <td valign="top"><b>التسجيل وملخص الرحلة</b><br>ابدأ التسجيل وأوقفه من التطبيق، واحصل على ملف CSV وملخص للرحلة.</td>
 <td valign="top"><b>تنبيهات</b><br>تحذيرات من ارتفاع الحرارة ومشكلات الشحن وانخفاض البطارية ولمبة فحص المحرك.</td>
 </tr>
+<tr>
+<td valign="top"><b>مستكشف الحواسيب</b><br>يبيّن أي حواسيب السيارة تستجيب وما يشاركه كل منها، ثم يقرأها مرة أخرى ليعرض ما تغيّر. وهو للقراءة فقط.</td>
+<td valign="top"><b>وضع داكن ووضع فاتح</b><br>زر واحد يبدّل بينهما، ويحفظ التطبيق اختيارك. والوضع الفاتح أسهل قراءة في ضوء النهار.</td>
+</tr>
 </table>
 
 ### البدء السريع
@@ -119,7 +123,7 @@ npm start
 3. أقرن المحوّل من إعدادات Bluetooth في Windows. إذا طلب رمز PIN فجرّب `1234` أو `0000` أو `6789`.
 4. أوقف Bluetooth في أي هاتف اتصل بالمحوّل من قبل.
 
-يواصل التطبيق البحث عن المحوّل حتى تستجيب السيارة. قبل فصل المحوّل اضغط **قطع الاتصال** وانتظر رسالة أن الفصل آمن، وبعدها لا يعيد التطبيق الاتصال حتى تطلب ذلك. وإغلاق النافذة يقطع الاتصال أيضًا.
+يواصل التطبيق البحث عن المحوّل حتى تستجيب السيارة. لإيقاف البحث اضغط **إيقاف البحث**. قبل فصل المحوّل اضغط **قطع الاتصال** وانتظر رسالة أن الفصل آمن، وبعدها لا يعيد التطبيق الاتصال حتى تطلب ذلك. وإغلاق النافذة يقطع الاتصال أيضًا.
 
 ### كيف يعمل
 
@@ -146,7 +150,8 @@ flowchart RL
 ### ما يجب معرفته
 
 - اختُبر مع محوّل BLE واحد يعرّف نفسه بأنه `ELM327 v2.1` على سيارتين من Kia، إحداهما بنزين والأخرى ديزل. ومعظم السيارات في القائمة لم تُختبر.
-- اختُبرت الأوامر التي تُشغَّل من صفحة الأوامر على سيارة حقيقية واحدة، وهي سيارة البنزين. أما `clear` فلم يُشغَّل على أي سيارة حتى الآن.
+- اختُبرت الأوامر التي تُشغَّل من صفحة الأوامر على سيارة حقيقية واحدة، وهي سيارة البنزين. أما `clear` و`starttest` فلم يُشغَّلا على أي سيارة حتى الآن.
+- لم يُجرَّب التصميم الجديد للنافذة حتى الآن إلا ببيانات محاكاة، لا مع سيارة.
 - اختُبرت الرسوم البيانية والتسجيل من التطبيق والقراءات السابقة على سيارة البنزين. أما ظهور عطل أثناء الجلسة والتنبيه المؤجل لمشكلات الشحن فلم يُختبرا حتى الآن إلا دون سيارة. وحدود التنبيهات إرشادات عامة، وليست حدودًا لسيارة بعينها.
 - قد لا تستجيب إحدى الوحدات أحيانًا رغم تكرار الطلب، وعندها يوضّح التطبيق ذلك، فأعد المحاولة قبل أن تعتبرها خالية من الأعطال.
 - في السيارتين المختبرتين لم يستجب إلا وحدتا المحرك وناقل الحركة، فلم تُقرأ أعطال ABS والوسائد الهوائية والهيكل. وتختلف النتائج من سيارة إلى أخرى.
@@ -163,8 +168,13 @@ flowchart RL
 | &lrm;`.\obd report`&lrm; | يقرأ كل البيانات مرة واحدة ويحفظها في مجلد &lrm;`reports\`&lrm; |
 | &lrm;`.\obd info`&lrm; | المحوّل والجهد ولمبة فحص المحرك والاختبارات الذاتية |
 | &lrm;`.\obd battery`&lrm; | جهد البطارية مع شرح بلغة بسيطة |
+| &lrm;`.\obd starttest`&lrm; | يراقب جهد البطارية وأنت تشغّل المحرك |
 | &lrm;`.\obd codes`&lrm; | رموز الأعطال المخزّنة والمعلّقة والدائمة |
 | &lrm;`.\obd scan`&lrm; | يبحث عن وحدات أخرى ويقرأ رموز أعطالها إذا سُمح بذلك |
+| &lrm;`.\obd ecuread`&lrm; | يقرأ كل بيانات الهوية التي يشاركها كل حاسوب |
+| &lrm;`.\obd explore`&lrm; | يرسم خريطة للحواسيب التي تستجيب وما يشاركه كل منها |
+| &lrm;`.\obd exploredeep`&lrm; | مثل `explore`، ويجرّب أيضًا نطاقات أرقام الشركة المصنعة |
+| &lrm;`.\obd exploreagain`&lrm; | يقرأ بنود آخر خريطة مرة أخرى ويبيّن ما تغيّر |
 | &lrm;`.\obd cars`&lrm; | يعرض السيارات المحفوظة على هذا الجهاز |
 | &lrm;`.\obd profiles toyota`&lrm; | يبحث في قائمة ملفات السيارات |
 | &lrm;`.\obd profile --name kia-picanto --year 2017`&lrm; | يقرأ قيمًا إضافية لسيارتك، وينزّل ملفها عند الحاجة |
@@ -209,6 +219,7 @@ flowchart RL
 |---|---|
 | `obd_tool.py` | الاتصال بالمحوّل وتفسير بيانات OBD-II والأوامر |
 | `car_modules.py` | البحث عن الوحدات وتفسير ملفات السيارات |
+| `car_explorer.py` | خريطة حواسيب السيارة وما يشاركه كل منها |
 | `garage.py` | سجلات السيارات المحفوظة |
 | `car_systems.py` | توزيع القراءات والأعطال على أنظمة السيارة |
 | `car_copy.py` | حفظ نسخة من بيانات السيارة وتشغيل التطبيق منها |
@@ -224,6 +235,7 @@ flowchart RL
 | `paths.py` | يحدد مكان حفظ بيانات المستخدم |
 | `build.bat` | يبني ملف تثبيت Windows |
 | `test_obd_tool.py` | الاختبارات |
+| [`docs/CODE_NOTES.md`](docs/CODE_NOTES.md) | أسباب ما في الشيفرة، وما لوحظ على سيارات حقيقية ومحوّل حقيقي، بالإنجليزية |
 
 </details>
 
@@ -301,6 +313,10 @@ Many ELM327 adapters are Bluetooth LE. Windows gives them no COM port, so most O
 <td valign="top"><b>Recording and trip summary</b><br>Start and stop recording from the app, and get a CSV file and a trip summary.</td>
 <td valign="top"><b>Alerts</b><br>Warnings for overheating, charging problems, a low battery and the check engine light.</td>
 </tr>
+<tr>
+<td valign="top"><b>ECU explorer</b><br>Shows which of the car's computers answer and what each one shares, then reads them again to show what changed. It only reads.</td>
+<td valign="top"><b>Dark and light modes</b><br>One button switches between them, and the app remembers your choice. Light mode is easier to read in daylight.</td>
+</tr>
 </table>
 
 ### Quick start
@@ -337,7 +353,7 @@ To try it with simulated data and no car, run `npm run demo`.
 3. Pair the adapter in Windows Bluetooth settings. If it asks for a PIN, try `1234`, `0000` or `6789`.
 4. Turn off Bluetooth on any phone that has connected to the adapter.
 
-The app keeps looking for the adapter until the car answers. Before unplugging the adapter, press **Disconnect** and wait for the message that it's safe. After that the app doesn't reconnect until you ask. Closing the window disconnects too.
+The app keeps looking for the adapter until the car answers. To stop the search, press **Stop looking**. Before unplugging the adapter, press **Disconnect** and wait for the message that it's safe. After that the app doesn't reconnect until you ask. Closing the window disconnects too.
 
 ### How it works
 
@@ -360,7 +376,8 @@ flowchart LR
 ### Good to know
 
 - It's been tested with one BLE adapter reporting `ELM327 v2.1` on two Kia cars, one gasoline and one diesel. Most cars in the catalog are untested.
-- Commands run from the Commands page have been tested on one real car, the gasoline one. `clear` hasn't been run on any car yet.
+- Commands run from the Commands page have been tested on one real car, the gasoline one. `clear` and `starttest` haven't been run on any car yet.
+- The window's new design has only been tried with simulated data so far, not with a car.
 - Live graphs, recording from the app and past readings have been tested on the gasoline car. A fault appearing during a session and the delayed charging alert have only been tested offline so far. Alert limits are general guides, not limits for a specific car.
 - A module sometimes doesn't answer even after repeated requests. The app says when this happens, so try again before assuming it has no faults.
 - On both tested cars, only the engine and transmission modules answered, so ABS, airbag and body faults weren't readable. Results depend on the car.
@@ -377,8 +394,13 @@ Close the app before running a command in a terminal, because the adapter serves
 | `.\obd report` | Reads everything once and saves it in `reports\` |
 | `.\obd info` | Adapter, voltage, check engine light and self-tests |
 | `.\obd battery` | Battery voltage with a plain-language explanation |
+| `.\obd starttest` | Watches the battery voltage while you start the engine |
 | `.\obd codes` | Stored, pending and permanent fault codes |
 | `.\obd scan` | Looks for other modules and reads their fault codes where allowed |
+| `.\obd ecuread` | Reads every identity item each computer shares |
+| `.\obd explore` | Maps which computers answer and what each one shares |
+| `.\obd exploredeep` | Like `explore`, and also tries the maker's own number ranges |
+| `.\obd exploreagain` | Reads the items in the last map again and shows what changed |
 | `.\obd cars` | Lists cars saved on this laptop |
 | `.\obd profiles toyota` | Searches the car profile catalog |
 | `.\obd profile --name kia-picanto --year 2017` | Reads extra values for your car, downloading its profile if needed |
@@ -427,6 +449,7 @@ Run the offline tests, which don't need a car or adapter:
 |---|---|
 | `obd_tool.py` | Adapter connection, OBD-II decoding and commands |
 | `car_modules.py` | Module scan and car profile decoding |
+| `car_explorer.py` | Maps the car's computers and what each one shares |
 | `garage.py` | Saved car records |
 | `car_systems.py` | Sorts readings and faults into car systems |
 | `car_copy.py` | Saves a copy of a car's data and runs the app from it |
@@ -442,6 +465,7 @@ Run the offline tests, which don't need a car or adapter:
 | `paths.py` | Sets where user data is saved |
 | `build.bat` | Builds the Windows installer |
 | `test_obd_tool.py` | Offline tests |
+| [`docs/CODE_NOTES.md`](docs/CODE_NOTES.md) | Why the code does what it does, and what was seen on real cars and a real adapter |
 
 </details>
 

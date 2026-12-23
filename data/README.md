@@ -10,6 +10,23 @@ Titles, descriptions, common causes, symptoms and flags for generic fault codes,
 
 OBDex is reviewing its codes one by one, so check important diagnoses against a service manual.
 
+## dtc_oem.json
+
+Names of manufacturer-specific fault codes, grouped by make. Fahis uses the list for the connected car's make.
+
+- **Source:** [Wal33D/dtc-database](https://github.com/Wal33D/dtc-database)
+- **Licence:** MIT, full text in [LICENSE-dtc-database](LICENSE-dtc-database)
+- **Covers:** 32 makes, in English
+
+## repair_plans.json and repair_plans_ar.json
+
+Repair steps for 90 fault codes, with a difficulty, US parts costs and labor hours. The second file holds the Arabic translation of the text.
+
+- **Source:** the free sample of [MechanicDB](https://github.com/MechanicDB/MechanicDB-public), with a few plans added for Fahis
+- **Licence:** ODbL 1.0. The changes made and the terms are in [LICENSE-MechanicDB](LICENSE-MechanicDB)
+
+The costs and hours are estimates, and the steps don't replace a service manual.
+
 ## standard-pids.json
 
 Definitions of standard OBD-II live values, used only for values Fahis has no tested decoder of its own for.
