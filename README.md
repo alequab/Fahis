@@ -95,9 +95,9 @@
 
 **للتشغيل من الشيفرة المصدرية:**
 
-<div dir="ltr">
+</div>
 
-```
+```powershell
 git clone https://github.com/alequab/Fahis.git
 cd Fahis
 python -m venv .venv
@@ -106,7 +106,7 @@ npm install
 npm start
 ```
 
-</div>
+<div dir="rtl" lang="ar">
 
 يحتاج ذلك أولًا إلى تثبيت [Rust](https://rustup.rs) و[أدوات Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) مع مكوّن «تطوير سطح المكتب باستخدام C++‎». ويستغرق أول تشغيل بضع دقائق لأنه يبني النافذة.
 
@@ -123,16 +123,16 @@ npm start
 
 ### كيف يعمل
 
-<div dir="ltr">
+</div>
 
 ```mermaid
-flowchart LR
+flowchart RL
     A["نافذة Tauri"] <-- "قناة خاصة" --> B["خدمة Python"]
     B <-- "Bluetooth LE" --> C["محوّل ELM327"]
     C <-- "OBD-II" --> D["السيارة"]
 ```
 
-</div>
+<div dir="rtl" lang="ar">
 
 ### السلامة والخصوصية
 
@@ -203,15 +203,7 @@ flowchart LR
 
 <br>
 
-شغّل الاختبارات التي لا تحتاج إلى سيارة أو محوّل:
-
-<div dir="ltr">
-
-```
-.venv\Scripts\python -m unittest test_obd_tool
-```
-
-</div>
+شغّل الاختبارات التي لا تحتاج إلى سيارة أو محوّل بالأمر &lrm;`.venv\Scripts\python -m unittest test_obd_tool`&lrm;
 
 | الملف | وظيفته |
 |---|---|
@@ -262,7 +254,8 @@ flowchart LR
 
 Many ELM327 adapters are Bluetooth LE. Windows gives them no COM port, so most OBD-II programs can't find them. **Fahis** talks to the adapter directly and shows your car's data in a desktop app, in Arabic and English.
 
-> **Note:** Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage. See the [disclaimer](#disclaimer).
+> [!CAUTION]
+> **Warning:** Use Fahis at your own risk. It isn't a professional diagnosis, and its author isn't responsible for any damage. See the [disclaimer](#disclaimer).
 
 <table>
 <tr>
@@ -324,7 +317,7 @@ The ready-made app isn't on sale yet, and buying it will support Fahis's develop
 
 **To run from source:**
 
-```
+```powershell
 git clone https://github.com/alequab/Fahis.git
 cd Fahis
 python -m venv .venv
@@ -426,7 +419,7 @@ Close the app before running a command in a terminal, because the adapter serves
 
 Run the offline tests, which don't need a car or adapter:
 
-```
+```powershell
 .venv\Scripts\python -m unittest test_obd_tool
 ```
 

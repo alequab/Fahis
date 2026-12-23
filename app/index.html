@@ -1821,7 +1821,9 @@ const EXPLORER_STATES = {answered: ["Answered", "pill good"], empty: ["Empty", "
 let explorerFilter = "answered";
 
 function renderExplorer(found) {
-  fillIfChanged("explorer-map", JSON.stringify([found, explorerFilter, language]), () => {
+  // A map can hold thousands of items, and each new map has a new time, so the time stands for the whole map.
+  const shown = found && [found.time, found.compared, found.deep, found.modules.length];
+  fillIfChanged("explorer-map", JSON.stringify([shown, explorerFilter, language]), () => {
     if (!found) return [el("p", tr("No map yet. Press Map the computers to start."), "dim")];
     const head = el("section");
     head.append(el("h2", tr("Computers found")),
@@ -1906,6 +1908,33 @@ function renderValueFilter(state) {
     });
     return chip;
   }));
+}
+
+function valueTone(v) {
+  return v.note ? "stale" : v.tone || "";
+}
+
+function renderValues(values) {
+  const parent = document.getElementById("values");
+  const search = document.getElementById("value-search").value.trim().toLowerCase();
+  const layout = JSON.stringify([values.map(v => [v.name, v.system]), valueFilter, search, language]);
+  // With the same rows as last time, only the numbers change, so a selection or the mouse over a row isn't lost.
+  if (drawn.get("values") === layout) {
+    const shown = parent.querySelectorAll(".val");
+    const wanted = Object.keys(SYSTEM_NAMES).flatMap(id => values.filter(v => v.system === id
+      && (valueFilter === "all" || v.system === valueFilter) && (!search || v.name.toLowerCase().includes(search))));
+    if (shown.length === wanted.length) {
+      wanted.forEach((v, index) => {
+        const text = valueText(v), className = "val " + valueTone(v);
+        if (shown[index].textContent !== text) shown[index].textContent = text;
+        if (shown[index].className !== className) shown[index].className = className;
+      });
+      return;
+    }
+  }
+  drawn.set("values", layout);
+  const rows = groupedValues(values, v => row(v.name, valueText(v), valueTone(v)));
+  fill(parent, rows.length ? rows : [el("p", tr("No readings match."), "dim")]);
 }
 
 function groupedValues(items, makeRow) {
@@ -2052,8 +2081,7 @@ function render(state) {
   renderTests(state.test_results || []);
   renderMonitors(state.monitors);
   renderVehicle(state);
-  const shownValues = groupedValues(state.values, v => row(v.name, valueText(v), v.note ? "stale" : v.tone || ""));
-  fill(document.getElementById("values"), shownValues.length ? shownValues : [el("p", tr("No readings match."), "dim")]);
+  renderValues(state.values);
   renderGraphs(state.values);
   renderRecording(state.recording);
   document.getElementById("this-drive-section").hidden = !state.this_drive.length;
@@ -2143,17 +2171,34 @@ function jobTitle(job) {
   return job.action === "profile" ? `${title}: ${job.params.name}` : title;
 }
 
-async function refreshJobs() {
+// Outputs can be large, so the backend sends them only when a job changed since the version the page already has.
+let jobsVersion = "", jobsShown = [], jobsRequest = null;
+
+function refreshJobs() {
+  if (!jobsRequest) jobsRequest = fetchJobs().finally(() => { jobsRequest = null; });
+  return jobsRequest;
+}
+
+async function fetchJobs() {
   try {
-    const jobs = await api("GET", "/api/jobs");
-    const signature = JSON.stringify(jobs) + language;
+    const reply = await api("GET", "/api/jobs", {known: jobsVersion});
+    const changed = !reply.unchanged;
+    if (changed) {
+      jobsVersion = reply.version;
+      jobsShown = reply.jobs;
+    }
+    const signature = jobsVersion + language;
     if (signature !== lastJobs) {
-      const finished = lastJobs && jobs.some(job => job.action === "download" && job.status === "done");
+      const finished = lastJobs && changed && jobsShown.some(job => job.action === "download" && job.status === "done");
       lastJobs = signature;
-      renderJobs(jobs);
+      renderJobs(jobsShown);
       if (finished) loadCatalog();
     }
   } catch (error) { /* the status line already shows a lost connection */ }
+}
+
+function jobText(job) {
+  return job.output.split("\n").map(line => line.split("\r").pop()).join("\n").trim();
 }
 
 function renderJobs(jobs) {
@@ -2162,19 +2207,41 @@ function renderJobs(jobs) {
     fill(parent, [el("p", tr("No results yet. Run a command to see its result here."), "dim")]);
     return;
   }
-  fill(parent, jobs.map(job => {
-    const node = el("div", undefined, "job");
-    const head = el("div", undefined, "job-head");
-    head.append(el("strong", jobTitle(job)), el("span", `${job.started} · ${tr(JOB_STATUS[job.status])}`, `badge ${job.status}`));
-    node.append(head);
-    const text = job.output.split("\n").map(line => line.split("\r").pop()).join("\n").trim();
-    if (text) {
-      const pre = el("pre", text);
-      pre.dir = job.lang === "ar" ? "rtl" : "ltr";
+  // Each job keeps its box, so reading a long output isn't thrown back to the top while a command is still writing.
+  const kept = new Map([...parent.querySelectorAll(".job")].map(node => [node.dataset.job, node]));
+  const follow = [];
+  const nodes = jobs.map(job => {
+    let node = kept.get(String(job.id));
+    if (!node) {
+      node = el("div", undefined, "job");
+      node.dataset.job = job.id;
+      node.append(el("div", undefined, "job-head"));
+    }
+    node.querySelector(".job-head").replaceChildren(el("strong", jobTitle(job)),
+                                                    el("span", `${job.started} · ${tr(JOB_STATUS[job.status])}`, `badge ${job.status}`));
+    const text = jobText(job);
+    let pre = node.querySelector("pre");
+    if (text && !pre) {
+      pre = el("pre");
       node.append(pre);
     }
+    if (pre) {
+      pre.dir = job.lang === "ar" ? "rtl" : "ltr";
+      if (pre.textContent !== text) {
+        // Follow the end of the output only if the reader was already there.
+        if (!pre.isConnected || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24) follow.push(pre);
+        pre.textContent = text;
+      }
+    }
     return node;
-  }));
+  });
+  if (nodes.map(node => node.dataset.job).join() !== [...parent.children].map(node => node.dataset.job).join()) {
+    // A new job goes on top. Moving the boxes loses their scroll position, so it's put back.
+    const scrolled = [...kept.values()].map(node => [node.querySelector("pre"), node.querySelector("pre")?.scrollTop || 0]);
+    fill(parent, nodes);
+    for (const [pre, top] of scrolled) if (pre) pre.scrollTop = top;
+  }
+  for (const pre of follow) pre.scrollTop = pre.scrollHeight;
 }
 
 function makeOf(name) {
@@ -2273,7 +2340,9 @@ async function loadReports() {
   } catch (error) { /* the status line already shows a lost connection */ }
 }
 
-const ASK_MS = 150, REDRAW_MS = 1000;
+// While the window is minimised or covered nobody sees the page, so it asks less often and saves the laptop's battery.
+const ASK_MS = 150, HIDDEN_ASK_MS = 1000, REDRAW_MS = 1000;
+const nextAsk = () => document.hidden ? HIDDEN_ASK_MS : ASK_MS;
 let lastShown = null, lastReading = null, lastDrawn = 0, newReading = false, stateLanguage = null;
 
 async function update() {
@@ -2285,7 +2354,7 @@ async function update() {
     const status = document.getElementById("status");
     status.textContent = tr("Could not reach the app. Is it still running?");
     status.className = "lost";
-    setTimeout(update, ASK_MS);
+    setTimeout(update, nextAsk());
     return;
   }
   try {
@@ -2306,7 +2375,7 @@ async function update() {
   } catch (error) {
     console.error(error);  // a fault in drawing the page, which the next update may get past
   }
-  setTimeout(update, ASK_MS);
+  setTimeout(update, nextAsk());
 }
 
 document.getElementById("lang-toggle").addEventListener("click", () => {

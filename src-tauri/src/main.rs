@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 
 const REQUEST_KINDS: [&str; 3] = ["state", "i18n", "api"];
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const BACKEND_EXIT_WAIT: Duration = Duration::from_secs(6);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // Where the source checkout is, for running without an installer. The installed app carries its own backend.
 const SOURCE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "\\..");
@@ -139,8 +140,16 @@ fn stop_backend(backend: &Backend) {
     backend.quitting.store(true, Ordering::SeqCst);
     // The backend disconnects from the adapter when its pipe closes.
     backend.stdin.lock().unwrap().take();
+    // Give it time to tell the adapter to stop, let go of Bluetooth and save the drive and any recording.
+    // Killing it sooner could leave the adapter held, so the next start can't find it.
     if let Some(mut child) = backend.child.lock().unwrap().take() {
-        std::thread::sleep(Duration::from_millis(300));
+        let deadline = std::time::Instant::now() + BACKEND_EXIT_WAIT;
+        while std::time::Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let _ = child.kill();
     }
 }

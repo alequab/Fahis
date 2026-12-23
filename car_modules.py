@@ -152,8 +152,10 @@ UNITS = {
 TWO_STATE_UNITS = {"noyes": ("No", "Yes"), "yesno": ("Yes", "No"), "offon": ("Off", "On"), "onoff": ("On", "Off")}
 
 
+@lru_cache(maxsize=1)
 def catalog():
-    return json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+    """The catalog ships with the app and never changes while it runs, so it's read once."""
+    return tuple(json.loads(CATALOG_FILE.read_text(encoding="utf-8")))
 
 
 def search_catalog(term=""):

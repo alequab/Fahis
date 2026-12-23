@@ -1209,6 +1209,31 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         reply = await bridge.answer(self.app(), '{"id": 9, "kind": "i18n", "payload": {"lang": "xx"}}')
         self.assertEqual(reply["data"]["text"], {})
 
+    async def test_jobs_are_only_sent_again_when_they_change(self):
+        app = self.app()
+        job = app.new_job("download", {"name": "Kia-Picanto"}, "en")
+        code, first = await app.api("GET", "/api/jobs", {"known": ""}, {})
+        self.assertEqual((code, [item["id"] for item in first["jobs"]]), (200, [job.number]))
+        self.assertEqual(await app.api("GET", "/api/jobs", {"known": first["version"]}, {}),
+                         (200, {"version": first["version"], "unchanged": True}))
+        job.write("more output\n")
+        _, later = await app.api("GET", "/api/jobs", {"known": first["version"]}, {})
+        self.assertIn("more output", later["jobs"][0]["output"])
+        job.status = "done"
+        _, done = await app.api("GET", "/api/jobs", {"known": later["version"]}, {})
+        self.assertEqual(done["jobs"][0]["status"], "done")
+        # Without a version, the answer is the plain list as before.
+        self.assertEqual((await app.api("GET", "/api/jobs", {}, {}))[1][0]["id"], job.number)
+
+    def test_explorer_view_is_built_once_per_map_and_language(self):
+        app = self.app()
+        app.explorer = {"time": "2026-01-01T00:00:00", "modules": []}
+        first = app.explorer_view("en")
+        self.assertIs(app.explorer_view("en"), first)
+        self.assertIsNot(app.explorer_view("ar"), first)
+        app.explorer = {"time": "2026-01-01T00:05:00", "modules": []}
+        self.assertEqual(app.explorer_view("ar")["time"], "2026-01-01T00:05:00")
+
     async def test_api_requests_reach_the_app(self):
         line = json.dumps({"id": 1, "kind": "api", "payload": {"method": "GET", "path": "/api/catalog"}})
         reply = await bridge.answer(self.app(), line)
@@ -1234,20 +1259,18 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     def test_readme_opens_with_basmala_then_arabic_then_english(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        basmala = readme.index("بسم الله الرحمن الرحيم")
-        salawat = readme.index("والصلاة والسلام على نبينا محمد")
-        arabic = readme.index("## العربية")
-        english = readme.index("## English")
-        self.assertLess(readme.index("<picture>"), 60)
-        self.assertLess(basmala, readme.index("</picture>"))
-        self.assertLess(salawat, readme.index("</picture>"))
-        self.assertLess(readme.index("</picture>"), readme.index("app/icon.svg"))
-        self.assertTrue((ROOT / "docs" / "opening-dark.png").exists())
-        self.assertTrue((ROOT / "docs" / "opening-light.png").exists())
+        # The opening is one plain Kufic picture with both lines in its alt text: the GitHub phone app loads no <picture>.
+        opening = readme.index('<img src="docs/readme/opening-kufic.svg"')
+        alt = readme[opening:readme.index(">", opening)]
+        self.assertLess(opening, 60)
+        self.assertIn("بسم الله الرحمن الرحيم", alt)
+        self.assertIn("والصلاة والسلام على رسول الله", alt)
+        self.assertNotIn("<picture>", readme)
+        self.assertNotIn("\ufdfa", readme)
+        self.assertLess(opening, readme.index("app/icon.svg"))
+        self.assertTrue((ROOT / "docs" / "readme" / "opening-kufic.svg").exists())
         self.assertEqual(readme.count("<h1>"), 0)
-        self.assertLess(basmala, salawat)
-        self.assertLess(salawat, arabic)
-        self.assertLess(arabic, english)
+        self.assertLess(readme.index("## العربية"), readme.index("## English"))
 
     def test_icon_file_has_every_windows_size(self):
         data = (ROOT / "app" / "icon.ico").read_bytes()

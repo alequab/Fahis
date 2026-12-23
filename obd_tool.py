@@ -1710,6 +1710,7 @@ class Job:
     """One command run from the web app, with its text output."""
 
     MAX_OUTPUT = 200_000
+    changes = 0  # counts every change to any job, so the page can skip fetching outputs it already has
 
     def __init__(self, number, action, params, lang):
         self.number = number
@@ -1720,8 +1721,18 @@ class Job:
         self.output = ""
         self.started = datetime.now().strftime("%H:%M:%S")
 
+    @property
+    def status(self):
+        return self._status
+
+    @status.setter
+    def status(self, value):
+        self._status = value
+        Job.changes += 1
+
     def write(self, text):
         self.output = (self.output + text)[-self.MAX_OUTPUT:]
+        Job.changes += 1
 
     def flush(self):
         pass
@@ -2172,7 +2183,13 @@ class DashboardApp:
             return 200, [{"name": name, "local": bool(car_modules.local_profile_files(name))}
                          for name in car_modules.catalog()]
         if method == "GET" and path == "/api/jobs":
-            return 200, [job.view() for job in reversed(self.jobs)]
+            if "known" not in query:
+                return 200, [job.view() for job in reversed(self.jobs)]
+            # The page asks often while a command runs. Outputs can be large, so they're only sent when something changed.
+            version = f"{Job.changes}/{len(self.jobs)}/{self.jobs[-1].number if self.jobs else 0}"
+            if str(query["known"]) == version:
+                return 200, {"version": version, "unchanged": True}
+            return 200, {"version": version, "jobs": [job.view() for job in reversed(self.jobs)]}
         if method == "POST" and path == "/api/run":
             params = body.get("params") if isinstance(body.get("params"), dict) else {}
             job, refusal = self.submit(body.get("action"), params, lang)
@@ -2313,10 +2330,21 @@ class DashboardApp:
                                         for moment in reversed(self.moments)]
         state["car_check"] = page_car_check(self.snapshot, self.reader.values, lang, self.previous)
         state["ecus"] = page_ecus(self.snapshot, self.elm.busy_modules() if self.elm else (), lang, self.previous, self.elm.heard if self.elm else None)
-        state["explorer"] = page_explorer(self.explorer, lang)
+        state["explorer"] = self.explorer_view(lang)
         state["ecu_tools"] = page_ecu_tools(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang)
         state["session"] = self.connections  # changes with every new connection, so the page can drop the last car's graphs
         return state
+
+    def explorer_view(self, lang=None):
+        """The explorer map for the page. A deep map can hold thousands of items, and the page asks several times a
+        second, so it's only built again when the map or the language changes. Each new map is a new object."""
+        key = lang or i18n.current_language()
+        cached = getattr(self, "_explorer_view", None)
+        if cached and cached[0] is self.explorer and cached[1] == key:
+            return cached[2]
+        view = page_explorer(self.explorer, key)
+        self._explorer_view = (self.explorer, key, view)
+        return view
 
     def copy_status(self):
         return self.copy and {"name": self.copy.get("name"), "saved": self.copy.get("saved")}
