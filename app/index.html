@@ -757,7 +757,6 @@
   </main>
 </div>
 <script>
-// The page reaches the backend only through this one request, which the window passes on through a private pipe.
 window.fahis = {request: (kind, payload) => window.__TAURI__.core.invoke("fahis_request", {kind, payload})};
 const TILES = ["0C", "0D", "05", "0F", "11", "04"];
 const HISTORY = 60;
@@ -871,7 +870,7 @@ function savedLanguage() {
 }
 
 function saveLanguage(value) {
-  try { localStorage.setItem("language", value); } catch (error) { /* the choice just won't be remembered */ }
+  try { localStorage.setItem("language", value); } catch (error) {}
 }
 
 function showTheme(theme) {
@@ -933,7 +932,6 @@ async function setLanguage(value) {
   logAfter = 0;
   fill(document.getElementById("log-lines"), []);
   document.getElementById("action-error").hidden = true;
-  // Messages from the last button press are in the old language, so they go rather than stay half translated.
   for (const note of ["ecu-note", "check-note", "copy-note", "explore-note", "clear-error"]) document.getElementById(note).hidden = true;
   renderActions();
   renderCatalog();
@@ -992,7 +990,6 @@ function showPage() {
     box.open = true;
     box.scrollIntoView({block: "center"});
   }
-  // Just after a language switch the last reading is still in the old language, so it waits for the next one.
   if (lastState && lastState.connected && stateLanguage === language) {
     renderSystems(lastState);
     if (openSystem()) document.getElementById("system-detail").scrollIntoView({block: "nearest"});
@@ -1192,8 +1189,7 @@ let timelineShown = TIMELINE_STEP;
 let timelineCar = null;
 
 function shortTime(iso) {
-  // Isolated, so an Arabic sentence around it can't reverse the date and the time.
-  return iso ? `⁦${iso.replace("T", " ").slice(0, 16)}⁩` : "-";
+  return iso ? `\u2066${iso.replace("T", " ").slice(0, 16)}\u2069` : "-";
 }
 
 function duration(seconds) {
@@ -1238,7 +1234,7 @@ function carCard(car) {
   titles.append(el("div", carTitle(car), "car-title"), el("div", maskedVin(car.vin), "car-vin"));
   head.append(titles, carPill(car));
   const stats = el("div", undefined, "car-stats");
-  stats.append(stat(`⁦${car.last_seen.slice(0, 10)}⁩`, tr("Last seen")), stat(car.connections, tr("Connections")),
+  stats.append(stat(`\u2066${car.last_seen.slice(0, 10)}\u2069`, tr("Last seen")), stat(car.connections, tr("Connections")),
                stat(car.past, tr("Past tests")));
   card.append(head, stats);
   if (car.codes && car.codes.length) card.append(codeChips(car.codes));
@@ -1500,7 +1496,6 @@ function renderSavedCars(cars) {
   const parent = document.getElementById("cars");
   const signature = JSON.stringify(cars) + language + key;
   if (signature === lastCars) return;
-  // Don't redraw under someone who is typing a name, or reading a menu.
   if (parent.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
   lastCars = signature;
   if (key) {
@@ -1562,7 +1557,6 @@ async function refreshActivity() {
     fill(document.getElementById("log-findings"), data.review.findings.map(finding => el("p", finding.text, `finding ${finding.tone}`)));
     fill(document.getElementById("log-review"), data.review.rows.map(item => row(item.label, item.text, item.tone)));
   } catch (error) {
-    /* the next update tries again */
   }
   logFetching = false;
 }
@@ -1587,7 +1581,7 @@ let chosenGraphs = savedGraphs();
 
 function setGraphs(pids) {
   chosenGraphs = pids.slice(0, MAX_GRAPHS);
-  try { localStorage.setItem("graphs", JSON.stringify(chosenGraphs)); } catch (error) { /* just not remembered */ }
+  try { localStorage.setItem("graphs", JSON.stringify(chosenGraphs)); } catch (error) {}
 }
 
 function renderGraphs(values) {
@@ -1738,13 +1732,11 @@ const drawn = new Map();
 let valueFilter = "all";
 let shownSession;
 
-// Clickable things shouldn't be rebuilt under the pointer each second, so only redraw what changed.
 function fillIfChanged(id, signature, build) {
   if (drawn.get(id) === signature) return;
   drawn.set(id, signature);
   const parent = document.getElementById(id);
   const focusable = "a, button, input, select, summary";
-  // Keep keyboard focus on the same control when the thing it's in has to be rebuilt.
   const focused = parent.contains(document.activeElement) ? [...parent.querySelectorAll(focusable)].indexOf(document.activeElement) : -1;
   fill(parent, build());
   if (focused >= 0) parent.querySelectorAll(focusable)[focused]?.focus();
@@ -1774,7 +1766,6 @@ function systemCard(system, selected) {
 }
 
 function renderSystemGrid(id, systems, selected) {
-  // The names come from the backend in the language it was asked for, so they're part of what decides a redraw.
   const signature = JSON.stringify([systems.map(system => [system.id, system.name, system.what, systemStatus(system)]), selected, language]);
   fillIfChanged(id, signature, () => systems.map(system => systemCard(system, system.id === selected)));
 }
@@ -1844,7 +1835,6 @@ function renderSystems(state) {
 const ECU_STATES = {answering: ["Answering", "pill good"], busy: ["Busy", "pill warn"], silent: ["Didn't answer this time", "pill"]};
 
 function renderEcus(ecus) {
-  // How long since each computer answered changes every second, so it's left out of what decides a full redraw.
   fillIfChanged("ecus", JSON.stringify([ecus.map(ecu => ({...ecu, quiet: ecu.quiet === null ? null : ecu.quiet > 30})), language]), () => ecus.map(ecu => {
     const card = el("section");
     const head = el("div", undefined, "ecu-head");
@@ -1949,7 +1939,6 @@ async function copyText(text) {
     await navigator.clipboard.writeText(text);
     return true;
   } catch (error) {
-    // The page may not be allowed the clipboard, so fall back to selecting the text and copying it.
     const box = Object.assign(document.createElement("textarea"), {value: text});
     document.body.append(box);
     box.select();
@@ -1963,7 +1952,6 @@ const EXPLORER_STATES = {answered: ["Answered", "pill good"], empty: ["Empty", "
 let explorerFilter = "answered";
 
 function renderExplorer(found) {
-  // A map can hold thousands of items, and each new map has a new time, so the time stands for the whole map.
   const shown = found && [found.time, found.compared, found.deep, found.modules.length];
   fillIfChanged("explorer-map", JSON.stringify([shown, explorerFilter, language]), () => {
     if (!found) return [el("p", tr("No map yet. Press Map the computers to start."), "dim")];
@@ -1995,7 +1983,6 @@ function renderExplorer(found) {
         const what = el("span", item.names || tr(item.service === "21" ? "Older-style item" : "Unnamed item"), item.names ? "" : "dim");
         const value = el("span");
         value.append(el("span", item.text || "-"));
-        // A value with no text is already shown as its bytes, so they aren't repeated underneath.
         if (item.changed || (item.raw && item.raw !== item.text)) value.append(el("div", item.changed ? `${item.before} → ${item.raw}` : item.raw, "raw"));
         line.append(el("span", item.request, "code"), what, value, el("span", tr(item.changed ? "Changed" : label), item.changed ? "pill warn" : tone));
         box.append(line);
@@ -2066,7 +2053,6 @@ function renderValues(values) {
   const parent = document.getElementById("values");
   const search = document.getElementById("value-search").value.trim().toLowerCase();
   const layout = JSON.stringify([values.map(v => [v.name, v.system]), valueFilter, search, language]);
-  // With the same rows as last time, only the numbers change, so a selection or the mouse over a row isn't lost.
   if (drawn.get("values") === layout) {
     const shown = parent.querySelectorAll(".val");
     const wanted = Object.keys(SYSTEM_NAMES).flatMap(id => values.filter(v => v.system === id
@@ -2113,7 +2099,7 @@ async function loadCopies() {
   let copies = [];
   try {
     copies = await api("GET", "/api/copies", {});
-  } catch (error) { /* keep the page usable without the list */ }
+  } catch (error) {}
   fill(document.getElementById("copy-list"), copies.length ? copies.map(copy => {
     const line = el("div", undefined, "copy-row");
     const about = el("div");
@@ -2138,7 +2124,6 @@ async function loadCopies() {
   }) : [el("p", tr("No car copies yet. Connect to a car, then choose Save car copy."), "dim")]);
 }
 
-// Deleting can't be undone, so the first press only asks and the second one does it.
 function confirmButton(label, action) {
   const button = el("button", label, "danger small");
   button.type = "button";
@@ -2210,10 +2195,8 @@ function render(state) {
   fill(document.getElementById("device"), state.device.map(item => row(item.label, item.text, item.tone)));
   document.getElementById("adapter-note").hidden = !state.device.some(item => item.label === tr("Reported version"));
   updateConnectionViews();
-  // Only changed when the alerts change, so a screen reader announces each one once rather than every second.
   fillIfChanged("alerts", JSON.stringify([state.alerts, language]), () => (state.alerts || []).map(alertNode));
   if (state.session !== shownSession) {
-    // A different car or copy, so the last one's history mustn't run on into its graphs.
     shownSession = state.session;
     for (const store of [history, graphData]) for (const key of Object.keys(store)) delete store[key];
   }
@@ -2348,7 +2331,6 @@ function jobTitle(job) {
   return job.action === "profile" ? `${title}: ${job.params.name}` : title;
 }
 
-// Outputs can be large, so the backend sends them only when a job changed since the version the page already has.
 let jobsVersion = "", jobsShown = [], jobsRequest = null;
 
 function refreshJobs() {
@@ -2371,7 +2353,7 @@ async function fetchJobs() {
       renderJobs(jobsShown);
       if (finished) loadCatalog();
     }
-  } catch (error) { /* the status line already shows a lost connection */ }
+  } catch (error) {}
 }
 
 function jobText(job) {
@@ -2384,7 +2366,6 @@ function renderJobs(jobs) {
     fill(parent, [el("p", tr("No results yet. Run a command to see its result here."), "dim")]);
     return;
   }
-  // Each job keeps its box, so reading a long output isn't thrown back to the top while a command is still writing.
   const kept = new Map([...parent.querySelectorAll(".job")].map(node => [node.dataset.job, node]));
   const follow = [];
   const nodes = jobs.map(job => {
@@ -2405,7 +2386,6 @@ function renderJobs(jobs) {
     if (pre) {
       pre.dir = job.lang === "ar" ? "rtl" : "ltr";
       if (pre.textContent !== text) {
-        // Follow the end of the output only if the reader was already there.
         if (!pre.isConnected || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24) follow.push(pre);
         pre.textContent = text;
       }
@@ -2413,7 +2393,6 @@ function renderJobs(jobs) {
     return node;
   });
   if (nodes.map(node => node.dataset.job).join() !== [...parent.children].map(node => node.dataset.job).join()) {
-    // A new job goes on top. Moving the boxes loses their scroll position, so it's put back.
     const scrolled = [...kept.values()].map(node => [node.querySelector("pre"), node.querySelector("pre")?.scrollTop || 0]);
     fill(parent, nodes);
     for (const [pre, top] of scrolled) if (pre) pre.scrollTop = top;
@@ -2435,7 +2414,7 @@ async function loadCatalog() {
                     .map(make => Object.assign(el("option", make), {value: make}))]);
     select.value = chosen;
     renderCatalog();
-  } catch (error) { /* the status line already shows a lost connection */ }
+  } catch (error) {}
 }
 
 function renderCatalog() {
@@ -2527,10 +2506,9 @@ async function loadReports() {
       node.append(name, open);
       return node;
     }));
-  } catch (error) { /* the status line already shows a lost connection */ }
+  } catch (error) {}
 }
 
-// While the window is minimised or covered nobody sees the page, so it asks less often and saves the laptop's battery.
 const ASK_MS = 150, HIDDEN_ASK_MS = 1000, REDRAW_MS = 1000;
 const nextAsk = () => document.hidden ? HIDDEN_ASK_MS : ASK_MS;
 let lastShown = null, lastReading = null, lastDrawn = 0, newReading = false, stateLanguage = null;
@@ -2548,8 +2526,6 @@ async function update() {
     return;
   }
   try {
-    // Asking often keeps the delay short, but redrawing is only worth it when something changed.
-    // The once-a-second redraw keeps details such as "last reply" true if readings stop.
     const shown = `${state.reading}/${asked}`;
     newReading = state.reading !== lastReading;
     if (asked === language && (shown !== lastShown || !state.connected || Date.now() - lastDrawn >= REDRAW_MS)) {
@@ -2563,7 +2539,7 @@ async function update() {
     if (["commands", "cars"].includes(currentPage())) await refreshJobs();
     if (currentPage() === "log") refreshActivity();
   } catch (error) {
-    console.error(error);  // a fault in drawing the page, which the next update may get past
+    console.error(error);
   }
   setTimeout(update, nextAsk());
 }
@@ -2670,7 +2646,7 @@ async function start() {
   try {
     const data = await setLanguage(savedLanguage() || "en");
     if (!savedLanguage() && data.default !== "en") await setLanguage(data.default);
-  } catch (error) { /* keep the English already on the page */ }
+  } catch (error) {}
   showPage();
   loadCatalog();
   update();

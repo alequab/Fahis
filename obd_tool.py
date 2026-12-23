@@ -2,7 +2,6 @@
 
 Only the `clear` command changes anything in the car, and it asks first.
 """
-# Wrapped in t(), the text in this file is shown in the user's language; see i18n.py.
 import argparse
 import asyncio
 import contextlib
@@ -36,12 +35,10 @@ SERVICE_PREFIX = "0000fff0"
 LOG_DIR = DATA_HOME / "logs"
 REPORT_DIR = DATA_HOME / "reports"
 
-# CAN with 11-bit headers. Replies are parsed as "7E8 06 41 ..." so others are refused.
 SUPPORTED_PROTOCOLS = {"6": "ISO 15765-4 CAN 11-bit 500 kbps", "8": "ISO 15765-4 CAN 11-bit 250 kbps"}
 
 CAN_LINE = re.compile(r"^[0-9A-F]{3}( [0-9A-F]{2})+$")
 
-# 0 means closed/open loop doesn't apply right now: an engine that's off, or a diesel at any speed.
 FUEL_STATUS = {0: "Not active", 1: "Open loop (cold)", 2: "Closed loop", 4: "Open loop (load)",
                8: "Open loop (fault)", 16: "Closed loop (fault)"}
 OBD_STANDARDS = {1: "OBD-II (CARB)", 2: "OBD (EPA)", 3: "OBD and OBD-II", 4: "OBD-I", 5: "Not OBD compliant",
@@ -83,7 +80,6 @@ def temperature(d):
     return "Not reported" if d[0] in (0x00, 0xFF) else d[0] - 40
 
 
-# pid: (name, unit, formula taking the data bytes)
 LIVE_PIDS = {
     0x0C: ("Engine RPM", "rpm", lambda d: (256 * d[0] + d[1]) / 4),
     0x0D: ("Speed", "km/h", lambda d: d[0]),
@@ -101,7 +97,6 @@ LIVE_PIDS = {
     0x33: ("Barometric pressure", "kPa", lambda d: d[0]),
     0x42: ("Module voltage", "V", lambda d: (256 * d[0] + d[1]) / 1000),
     0x46: ("Ambient temp", "°C", temperature),
-    # A tested diesel always sends 00 here with a warm engine, which means no sensor rather than -40.
     0x5C: ("Oil temp", "°C", lambda d: "Not reported" if d[0] == 0 else d[0] - 40),
     0x5E: ("Fuel rate", "L/h", lambda d: (256 * d[0] + d[1]) / 20),
     0x03: ("Fuel system", "", lambda d: FUEL_STATUS.get(d[0], f"Code {d[0]}")),
@@ -111,7 +106,6 @@ LIVE_PIDS = {
     0x21: ("Distance with light on", "km", word),
     0x23: ("Fuel rail pressure", "kPa", lambda d: word(d) * 10),
     0x2C: ("Commanded EGR", "%", percent),
-    # On a tested car FF came almost only with no EGR commanded, so it means no figure rather than +99%.
     0x2D: ("EGR error", "%", lambda d: "Not reported" if d[0] == 0xFF else trim(d)),
     0x2E: ("Commanded evap purge", "%", percent),
     0x30: ("Warm-ups since clear", "", lambda d: "255+" if d[0] == 255 else d[0]),
@@ -149,44 +143,30 @@ LIVE_PIDS = {
     0x5A: ("Relative pedal", "%", percent),
     0x5B: ("Hybrid battery charge", "%", percent),
 }
-for _base in (0x24, 0x34):  # Cars use one range or the other for wideband oxygen sensors.
+for _base in (0x24, 0x34):
     for _index in range(8):
         LIVE_PIDS[_base + _index] = (f"Wideband lambda {_index + 1}", "", lambda d: word(d) / 32768)
 for _index, _pid in enumerate(range(0x14, 0x1C)):
     LIVE_PIDS[_pid] = (f"O2 voltage B{_index // 4 + 1}S{_index % 4 + 1}", "V", lambda d: d[0] / 200)
 
-# Read on every update; everything else takes turns so the fast values stay responsive.
 FAST_PIDS = (0x0C, 0x0D, 0x11, 0x04)
 SLOW_PER_STEP = 2
-# When the car accepts several values in one request, far more of the slow ones fit in each update.
 GROUP_SLOW_PER_STEP = 8
 MAX_PIDS_PER_REQUEST = 6
-# Some adapters only manage a shorter list, so try these sizes before giving up on grouping.
 GROUP_SIZES = (MAX_PIDS_PER_REQUEST, 3, 2)
-# Room in one CAN frame for grouped values, each taking its PID byte plus its data. A reply that fits
-# comes back about one Bluetooth interval sooner, measured at 240 ms against 300 ms on a real car.
 SINGLE_FRAME_GROUP_BYTES = 6
 GROUP_MISSES_ALLOWED = 3
 GROUP_RETRY_SECONDS = 30
-# Replies a value's usual module can miss before another module's answer is used instead.
 SOURCE_MISSES_ALLOWED = 3
-# Reads of a value before trusting how many modules answer it, and the largest reply in one CAN frame.
 READS_BEFORE_COUNTING = 3
 SINGLE_FRAME_DATA_BYTES = 5
-# A value older than this is marked as old. Slow values normally come round about every 20 seconds.
 FAST_STALE_SECONDS = 5
 SLOW_STALE_SECONDS = 30
-# PIDs that list other PIDs rather than holding a measurement.
 INDEX_PIDS = set(range(0x00, 0x100, 0x20))
-# Self-tests for this drive. The community definition reads these flags the opposite way round.
 THIS_DRIVE_PID = 0x41
-# How often a long session rereads the check engine light and fault codes.
 REFRESH_SECONDS = 60
-# Alternators on many modern cars dip for short periods, so only a lasting problem gets an alert.
 CHARGING_ALERT_SECONDS = 60
 DRIVE_SAVE_SECONDS = 30
-# Some cars stop charging for minutes at a time to save fuel, resting near battery voltage, so wait longer
-# there. Below the discharging level the battery is really being drained, so the shorter wait applies.
 CHARGING_RESTING_ALERT_SECONDS = 600
 CHARGING_DISCHARGING_VOLTS = 12.2
 CHARGING_LOW_VOLTS = 12.8
@@ -229,16 +209,14 @@ def parse_can(lines):
         for frame in frames[header]:
             kind = frame[0] >> 4
             if kind == 2 and (next_number is None or (length is not None and len(payload) >= length)):
-                continue  # Not part of a message in progress, so it changes nothing.
+                continue
             if kind == 0:
-                # A new message replaces an earlier one, such as "please wait" before the answer.
                 length, next_number, broken = frame[0] & 0x0F, None, False
                 payload = bytearray(frame[1:])
             elif kind == 1 and len(frame) > 1:
                 length, next_number, broken = ((frame[0] & 0x0F) << 8) | frame[1], 1, False
                 payload = bytearray(frame[2:])
             elif kind == 2:
-                # Frames are numbered, so a lost or repeated one must not shift the bytes after it into the wrong place.
                 if frame[0] & 0x0F == next_number:
                     payload.extend(frame[1:])
                     next_number = (next_number + 1) % 16
@@ -246,7 +224,7 @@ def parse_can(lines):
                     broken = True
                     next_number = -1
         if length is None:
-            continue  # only flow control or stray frames, so this module sent no message
+            continue
         reply = Reply(payload[:length])
         reply.complete = not broken and length > 0 and len(payload) >= length
         replies[header] = reply
@@ -349,17 +327,15 @@ class BleTransport:
             await asyncio.wait_for(self.prompt.wait(), wait)
         except asyncio.TimeoutError:
             return None
-        text = self.buffer.decode("ascii", "replace").replace(">", "").replace("\x00", "")  # some adapters send stray NULs
+        text = self.buffer.decode("ascii", "replace").replace(">", "").replace("\x00", "")
         return [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
 
 
 ADAPTER_SILENT = "The adapter stopped answering. Connecting again. If this repeats, unplug the adapter and plug it back in."
 ADAPTER_SILENT_LIMIT = 3
 ACTIVITY_KEPT = 400
-# Replies that identify the car stay out of the live log, since people share screenshots of it.
 IDENTITY_COMMANDS = ("0902", "0904", "0906", "22F190", "22F18C")
 TROUBLE_REPLY = re.compile(r"NO DATA|ERROR|UNABLE|STOPPED|BUFFER FULL|BUS BUSY|LV RESET|LP ALERT|ERR\d\d|^\?$")
-# What the adapter says when the fault is in the connection to the car, rather than the car being quiet.
 BUS_PROBLEM_REPLY = re.compile(r"BUS BUSY|BUS ERROR|CAN ERROR|DATA ERROR|FB ERROR|RX ERROR|ERR\d\d|LP ALERT|UNABLE TO CONNECT")
 ADAPTER_RESET_REPLY = "LV RESET"
 BUS_PROBLEM = "The adapter reported '{problem}' on its connection to the car. Check it's firmly in the port, with the ignition ON, then try again."
@@ -449,14 +425,14 @@ class MeasuredTransport:
             found = BUS_PROBLEM_REPLY.search(line)
             self.last_problem = found.group() if found else self.last_problem
             if ADAPTER_RESET_REPLY in line and command.upper() != "ATZ":
-                raise OBDError(ADAPTER_RESTARTED)  # It lost its settings, so they must be sent again.
+                raise OBDError(ADAPTER_RESTARTED)
         if self.activity is not None:
             self.activity.command(command, reply, round((time.monotonic() - started) * 1000))
         if reply is None:
             self.timeouts += 1
             self.silent_in_a_row += 1
             if self.silent_in_a_row >= ADAPTER_SILENT_LIMIT:
-                raise OBDError(ADAPTER_SILENT)  # Waiting out every remaining request could take minutes.
+                raise OBDError(ADAPTER_SILENT)
         else:
             self.silent_in_a_row = 0
             self.replied += 1
@@ -468,8 +444,6 @@ class MeasuredTransport:
 CAR_SILENT = "The car did not answer. Check the ignition is ON and the adapter is seated."
 PID_RANGE_ATTEMPTS = 4
 MODULE_BUSY_ATTEMPTS = 3
-# A module that needs longer replies 7F <service> 78, then has up to 5 seconds (ISO 15765-3), plus 20% tolerance, before
-# it must answer or say so again. One real engine module repeated this for 30 seconds working out its calibration check.
 RESPONSE_PENDING = 0x78
 BUSY_SECONDS = 6
 
@@ -482,22 +456,22 @@ class ELM:
         self.device_name = self.device_address = None
         self.vehicle = None
         self.demo = False
-        self.can_group = None  # None until tried on this car
+        self.can_group = None
         self.group_misses = 0
         self.group_size = MAX_PIDS_PER_REQUEST
-        self.group_off_at = None  # when grouping stopped after it had been working
-        self.sources = {}  # the module each value is read from, so it doesn't jump between modules
+        self.group_off_at = None
+        self.sources = {}
         self.source_misses = {}
-        self.sizes = {}  # bytes each value used when this car answered it alone
+        self.sizes = {}
         self.use_counts = True
         self.reply_counts = {}
         self.reads_seen = {}
         self.addressed = None
-        self.busy = {}  # when each module last said it needs more time
-        self.heard = {}  # when each module last answered anything
-        self.last_scan = self.identity_items = None  # results of the scan and identity commands, for the page
-        self.explorer = None  # the latest explorer map, and the one before it for comparing
-        self.calibration = {}  # filled in when asked, or whenever a slow module finally answers
+        self.busy = {}
+        self.heard = {}
+        self.last_scan = self.identity_items = None
+        self.explorer = None
+        self.calibration = {}
 
     def parsed(self, lines):
         """Rebuild replies from CAN lines, keeping track of modules that say they need more time."""
@@ -540,7 +514,6 @@ class ELM:
 
         number = "".join(await self.transport.send("ATDPN", 2) or []).lstrip("A")
         if number in ("", "0"):
-            # Some adapters don't say, but only a car on 11-bit CAN could have given the reply just read.
             self.protocol = "ISO 15765-4 CAN 11-bit"
             return
         if number not in SUPPORTED_PROTOCOLS:
@@ -625,7 +598,6 @@ class ELM:
         supported = set()
         base = 0x00
         while base <= 0xE0:
-            # A car can miss a request, and a missed first range would hide every live value.
             for _ in range(PID_RANGE_ATTEMPTS):
                 replies = await self.request(0x01, base)
                 if replies:
@@ -648,7 +620,7 @@ class ELM:
             if good:
                 return good
             if lines and any("?" in line for line in lines):
-                self.use_counts = False  # this adapter doesn't understand it
+                self.use_counts = False
             self.reply_counts.pop(pid, None)
         replies = await self.request(0x01, pid)
         if replies and self.use_counts and all(len(p) - 2 <= SINGLE_FRAME_DATA_BYTES for p in replies.values()):
@@ -669,7 +641,7 @@ class ELM:
         source, lowest = self.sources.get(pid), min(answers)
         if source is not None and source not in answers and lowest > source:
             if source in self.busy_modules():
-                return None  # It said it would be back, so keep its last reading.
+                return None
             self.source_misses[pid] = self.source_misses.get(pid, 0) + 1
             if self.source_misses[pid] < SOURCE_MISSES_ALLOWED:
                 return None
@@ -700,12 +672,10 @@ class ELM:
                     answers.setdefault(pid, {})[header] = LIVE_PIDS[pid][2](data)
                 except IndexError:
                     continue
-        # A value whose usual module missed this reply stays None, so it keeps its last reading without asking again.
         found = {pid: self.from_usual_module(pid, modules) for pid, modules in answers.items()}
-        if len(answers) >= 2:  # any module answering the whole list proves grouping works
+        if len(answers) >= 2:
             self.can_group, self.group_misses = True, 0
         elif self.can_group is None:
-            # One lost reply doesn't prove anything, so only a clear refusal or the shortest list ends the trial.
             shorter = next((size for size in GROUP_SIZES if size < self.group_size), None)
             if shorter is None or any("?" in line for line in lines or []):
                 self.can_group = False
@@ -732,7 +702,6 @@ class ELM:
         """Read several values the fastest way this car allows, and anything missed one at a time."""
         values = {}
         known = [pid for pid in pids if pid in self.sizes]
-        # A car that accepted groups before may only have gone quiet for a moment, so try once more now and then.
         if self.can_group is False and self.group_off_at is not None and time.monotonic() - self.group_off_at >= GROUP_RETRY_SECONDS:
             self.can_group, self.group_misses = True, GROUP_MISSES_ALLOWED - 1
         while self.can_group is not False and len(known) >= 2:
@@ -789,7 +758,6 @@ async def read_module_records(elm, vehicle=None):
     return records
 
 
-# Mode 06 units from SAE J1979: unit ID: (signed, scale, unit, offset)
 TEST_UNITS = {
     0x01: (False, 1, ""), 0x02: (False, 0.1, ""), 0x03: (False, 0.01, ""), 0x04: (False, 0.001, ""),
     0x05: (False, 0.0000305, ""), 0x06: (False, 0.000305, ""), 0x07: (False, 0.25, "rpm"), 0x08: (False, 0.01, "km/h"),
@@ -815,7 +783,6 @@ TEST_UNITS = {
     0xAF: (True, 0.01, "%"), 0xB0: (True, 0.003052, "%"), 0xB1: (True, 2, "mV/s"), 0xFC: (True, 0.01, "kPa"),
     0xFD: (True, 0.001, "kPa"), 0xFE: (True, 0.25, "Pa"),
 }
-# What the standard test numbers mean for oxygen sensor monitors. Higher numbers are defined by each maker.
 O2_TEST_NAMES = {0x01: "Rich to lean threshold", 0x02: "Lean to rich threshold", 0x03: "Low voltage for switch time", 0x04: "High voltage for switch time",
                  0x05: "Rich to lean switch time", 0x06: "Lean to rich switch time", 0x07: "Lowest sensor voltage", 0x08: "Highest sensor voltage",
                  0x09: "Time between switches", 0x0A: "Sensor period"}
@@ -867,12 +834,11 @@ def decode_test_results(header, payload):
         if value is None:
             state = "unknown"
         elif not any(data):
-            state = "not_run"  # A test that hasn't run yet reports nothing but zeros.
+            state = "not_run"
         else:
             state = "pass" if low <= value <= high else "fail"
         results.append({"module": header, "monitor": monitor, "test": test, "value": value, "low": low, "high": high,
                         "unit": TEST_UNITS.get(unit_id, (False, 1, ""))[2], "state": state,
-                        # A limit of all zeros or all ones is the end of the range, so it isn't really a limit.
                         "open_low": not any(data[2:4]), "open_high": data[4:6] == b"\xff\xff"})
     return results
 
@@ -931,7 +897,6 @@ def code_lines(codes, indent="", known=()):
                                 label=t(label), count=len(found), modules=len(modules)))
         lines += [f"{indent}  {code}  {describe_dtc(code)}  [{t('module {header}', header=header)}]"
                   for header, code in found]
-        # Not answering doesn't mean no faults, so say so. Some cars never answer the permanent request.
         if modules:
             lines += [indent + "  " + t("Module {header} didn't answer this time, so its codes weren't read. Try again.", header=header)
                       for header in known if header not in modules]
@@ -966,7 +931,7 @@ async def read_freeze_frame(elm):
         base += 0x20
     values = []
     for pid in (p for p in LIVE_PIDS if p in supported):
-        payload = (await elm.request(0x02, pid, frame=0)).get(module)  # only this module's values describe its fault
+        payload = (await elm.request(0x02, pid, frame=0)).get(module)
         if not payload:
             continue
         name, unit, formula = LIVE_PIDS[pid]
@@ -982,11 +947,10 @@ async def read_identity(elm):
     """Read what identifies this car: VIN, calibration IDs and module names."""
     vehicle = {}
     for pid, label in ((0x02, "VIN"), (0x04, "Calibration ID"), (0x0A, "Module name")):
-        replies = await elm.request_all(0x09, pid)  # a module missed here would be forgotten for the session
+        replies = await elm.request_all(0x09, pid)
         vehicle[label] = {h: decode_text(p) for h, p in replies.items()}
     vehicle["Calibration check"] = elm.calibration
     if not vehicle["VIN"]:
-        # Some cars only give the VIN when the engine module is asked directly.
         reply = await elm.module_request("7E0", "7E8", "22F190")
         await elm.restore_addressing()
         if reply and reply.startswith(bytes.fromhex("62F190")) and reply.complete:
@@ -1025,7 +989,7 @@ async def read_snapshot(elm):
     has_stored = any(codes["Stored"].values())
     supported = await elm.supported_pids()
     if not supported:
-        raise OBDError(CAR_SILENT)  # Connect again rather than stay connected with nothing to read.
+        raise OBDError(CAR_SILENT)
 
     values, raw, more = {}, {}, []
     this_drive = None
@@ -1093,7 +1057,6 @@ def format_report(snapshot):
     lines += ["", t("ALL VALUES")]
     for pid, value in snapshot["values"].items():
         name, unit, _ = LIVE_PIDS[pid]
-        # A real car's report read "EGR error  Not reported %", so the unit goes only with a number.
         lines.append(f"  {pid:02X}  {t(name):24} {shown_value(value):>20} {'' if value == 'Not reported' else t(unit)}".rstrip())
     if snapshot["this_drive"]:
         lines += ["", t("SELF-TESTS THIS DRIVE")]
@@ -1117,7 +1080,7 @@ def earlier_visits(record):
     fuel = [visit.get("fuel") for visit in sessions]
     match = re.match(r"[\d.]+", str(record.get("status", {}).get("values", {}).get("Fuel level", "")))
     if match:
-        fuel.append(float(match.group()))  # visits saved before fuel was kept per visit
+        fuel.append(float(match.group()))
     return {"sessions": sessions, "fuel": [level for level in fuel if number(level) is not None],
             "followup": garage.fault_followup(record), "test_history": record.get("test_history", []),
             "ecu_history": record.get("ecu_history", []), "scan": record.get("modules"), "explorer": record.get("explorer")}
@@ -1167,7 +1130,7 @@ class LiveReader:
         self.voltage = voltage
         self.next_slow = 0
         self.interval = 0
-        self.updates = 0  # lets the page skip redrawing until there's something new
+        self.updates = 0
         now = time.monotonic()
         self.read_at = {pid: now for pid in self.values}
         rpm = number(self.values.get(0x0C))
@@ -1176,7 +1139,7 @@ class LiveReader:
 
     def store(self, pid, value):
         if value is None and self.values.get(pid) is not None:
-            return  # A missed reply keeps the last value, and age_note marks it if it gets old.
+            return
         self.values[pid] = value
         self.read_at[pid] = time.monotonic()
         rpm = number(value) if pid == 0x0C else None
@@ -1207,7 +1170,6 @@ class LiveReader:
         if not self.elm.can_group:
             slow_count = SLOW_PER_STEP
         else:
-            # Short lists take more requests, so they carry one slow value to keep the fast ones quick.
             slow_count = GROUP_SLOW_PER_STEP if self.elm.group_size >= MAX_PIDS_PER_REQUEST else 1
         for _ in range(min(slow_count, len(self.slow))):
             batch.append(self.slow[self.next_slow])
@@ -1254,8 +1216,12 @@ async def live_pids(elm):
     return pids
 
 
+def enable_console_ansi_codes():
+    os.system("")
+
+
 async def run_live(elm, args):
-    os.system("")  # turns on ANSI screen clearing in older Windows consoles
+    enable_console_ansi_codes()
     await poll(elm, args, await live_pids(elm))
 
 
@@ -1265,11 +1231,10 @@ def column_title(pid, lang=None):
 
 
 async def run_log(elm, args):
-    os.system("")
+    enable_console_ansi_codes()
     pids = await live_pids(elm)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     path = LOG_DIR / f"drive_{datetime.now():%Y%m%d_%H%M%S}.csv"
-    # utf-8-sig lets Excel read Arabic headers correctly.
     with path.open("w", newline="", encoding="utf-8-sig") as log_file:
         writer = csv.writer(log_file)
         writer.writerow([t("time")] + [column_title(p) for p in pids])
@@ -1369,7 +1334,6 @@ RATING_AFTER_REPLIES = 50
 def adapter_rating(elm):
     """Judge the adapter from how it has behaved on this connection. Returns (tone, text, values), or None if it's too early."""
     stats = elm.transport
-    # Until grouping has been tried, an adapter that turns out to answer several values would be called slow.
     if stats.replied < RATING_AFTER_REPLIES or elm.can_group is None:
         return None
     milliseconds = round(stats.total_seconds / stats.replied * 1000)
@@ -1445,7 +1409,6 @@ def page_analysis(stats, values, snapshot, previous, lang=None):
     }
 
 
-# What each computer says about its software. A change between visits means new software: an update, or a reflash.
 FINGERPRINT_ITEMS = ("Calibration ID", "Calibration check", "Software version", "Hardware number", "Part number")
 VIN_REGIONS = (("ABCDEFGH", "Africa"), ("JKLMNPR", "Asia"), ("STUVWXYZ", "Europe"), ("12345", "North America"), ("67", "Oceania"), ("89", "South America"))
 VIN_COUNTRIES = {"J": "Japan", "K": "South Korea", "L": "China", "M": "India", "W": "Germany", "V": "France or Spain", "S": "United Kingdom",
@@ -1486,7 +1449,6 @@ def car_identity(snapshot, values, elm=None):
     """Describe the car from its VIN and what it reports, as (label, text) pairs. The VIN itself is shown elsewhere."""
     vin = next(iter(snapshot["vehicle"].get("VIN", {}).values()), None) or ""
     rows = []
-    # Only a VIN of the right shape says where the car was built. The letters I, O and Q are never used.
     if re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", vin.upper()):
         if make_from_vin(vin):
             rows.append(("Maker", make_from_vin(vin)))
@@ -1710,7 +1672,7 @@ class Job:
     """One command run from the web app, with its text output."""
 
     MAX_OUTPUT = 200_000
-    changes = 0  # counts every change to any job, so the page can skip fetching outputs it already has
+    changes = 0
 
     def __init__(self, number, action, params, lang):
         self.number = number
@@ -1742,9 +1704,7 @@ class Job:
                 "output": self.output, "started": self.started, "lang": self.lang}
 
 
-# What the web app can run on the car. `live` and `log` are terminal commands, since they never end.
 WEB_ACTIONS = ("battery", "starttest", "info", "codes", "report", "scan", "ecuread", "explore", "exploredeep", "exploreagain", "profile", "clear")
-# Readings kept from before and after something new goes wrong, so the moment itself can be looked at later.
 MOMENT_SECONDS = 30
 MAX_MOMENTS_SHOWN = 10
 MAX_JOBS_KEPT = 20
@@ -1760,14 +1720,13 @@ class DashboardApp:
         self.args = args
         self.message = ("Looking for the adapter ...", {})
         self.snapshot = self.reader = self.elm = None
-        # Demo pages get shared and screenshotted, so they never list real saved cars.
         self.cars = [] if args.demo else garage.summaries()
         self.jobs = []
         self.waiting = []
         self.tasks = set()
         self.next_job = 1
-        self.link = None  # the adapter currently connected, even while it's still reading the car
-        self.adapter = None  # the adapter that last answered, while the car itself isn't answering
+        self.link = None
+        self.adapter = None
         self.connected_at = None
         self.connections = 0
         self.recording = None
@@ -1777,21 +1736,21 @@ class DashboardApp:
         self.activity = Activity()
         self.drive = None
         self.drive_saved_at = 0.0
-        self.link_state = "on"  # "stopping" and "off" follow the Disconnect button
+        self.link_state = "on"
         self.stay_disconnected = False
         self.connect_again = asyncio.Event()
         self.connecting = None
-        self.copy = None  # the saved car copy being run instead of a car
+        self.copy = None
         self.stats = car_analysis.DriveStats()
-        self.previous = {}  # what earlier visits to this car showed, for comparing
-        self.recent = deque()  # (clock, time, values) for the last half minute
-        self.moment = None     # set while the half minute after a new problem is being collected
+        self.previous = {}
+        self.recent = deque()
+        self.moment = None
         self.known_trouble = None
-        self.moments = []      # what was saved, for the Analysis page
-        self.scan = None            # the last module scan for this car
-        self.identity_items = None  # every identity item read on request
-        self.explorer = None        # the latest explorer map for this car
-        self.was_disconnected = False  # whether Disconnect had been pressed before a copy was opened
+        self.moments = []
+        self.scan = None
+        self.identity_items = None
+        self.explorer = None
+        self.was_disconnected = False
         self.skip_wait = False
 
     def save_car_copy(self, lang=None):
@@ -1838,7 +1797,6 @@ class DashboardApp:
             return
         self.copy = None
         if self.was_disconnected:
-            # The driver was told the adapter is safe to unplug, so closing a copy mustn't start looking for it again.
             self.stay_disconnected = True
             self.link_state = "stopping"
             if self.connecting is not None:
@@ -1902,7 +1860,7 @@ class DashboardApp:
         self.recent.append((now, datetime.now().isoformat(timespec="milliseconds"), dict(self.reader.values)))
         trouble = self.trouble_now()
         if self.known_trouble is None:
-            self.known_trouble = trouble  # what was already wrong when the connection began isn't news
+            self.known_trouble = trouble
         new = trouble - self.known_trouble
         self.known_trouble |= trouble
         if new and self.moment is None:
@@ -2002,7 +1960,7 @@ class DashboardApp:
             snapshot["codes"].setdefault(label, {}).update({h: decode_dtcs(p) for h, p in replies.items()})
             yield
         if snapshot is not self.snapshot:
-            return  # A command such as clear read everything again meanwhile, so this older reading mustn't be saved over it.
+            return
         if 0x41 in snapshot["supported"]:
             snapshot["this_drive"] = await read_this_drive(elm) or snapshot["this_drive"]
         if json.dumps([snapshot["monitors"], snapshot["codes"]], sort_keys=True, default=str) != before:
@@ -2112,7 +2070,7 @@ class DashboardApp:
                     print(t("Downloading profile {name} from OBDb ...", name=job.params["name"]), flush=True)
                     try:
                         await asyncio.to_thread(car_modules.download_profile, job.params["name"])
-                    except OSError as error:  # no internet is no reason to drop the car
+                    except OSError as error:
                         raise ValueError(t("Error: {error}", error=error)) from None
                 handler = {"battery": run_battery, "starttest": run_start_test, "ecuread": run_identity_items, "explore": run_explore,
                            "exploredeep": run_explore_deep, "exploreagain": run_explore_again, "info": run_info, "codes": run_codes, "report": run_report,
@@ -2130,13 +2088,12 @@ class DashboardApp:
                 for pid, value in self.snapshot["values"].items():
                     self.reader.store(pid, value)
             elif job.action == "battery":
-                await elm.setup()  # the battery check resets the adapter
+                await elm.setup()
         except (OBDError, ValueError) as error:
-            # Once the command itself has finished, trouble reading the car again doesn't undo it.
             job.status = finished or "failed"
             job.write(f"{error}\n")
             if finished or (isinstance(error, OBDError) and error.text in (ADAPTER_RESTARTED, ADAPTER_SILENT)):
-                raise  # the adapter or car needs connecting again
+                raise
         except asyncio.CancelledError:
             job.status = finished or "failed"
             job.write(t("Stopped because you disconnected.", job.lang) + "\n")
@@ -2144,7 +2101,7 @@ class DashboardApp:
         except Exception as error:
             job.status = finished or "failed"
             job.write(t("Error: {error}", error=error) + "\n")
-            raise  # the connection is probably gone, so reconnect
+            raise
         finally:
             i18n.set_language(previous)
             if not self.args.demo and not elm.demo:
@@ -2185,7 +2142,6 @@ class DashboardApp:
         if method == "GET" and path == "/api/jobs":
             if "known" not in query:
                 return 200, [job.view() for job in reversed(self.jobs)]
-            # The page asks often while a command runs. Outputs can be large, so they're only sent when something changed.
             version = f"{Job.changes}/{len(self.jobs)}/{self.jobs[-1].number if self.jobs else 0}"
             if str(query["known"]) == version:
                 return 200, {"version": version, "unchanged": True}
@@ -2277,7 +2233,6 @@ class DashboardApp:
                          "oem": [{"make": make, "meaning": meaning} for make, meaning in sorted(oem_meanings(code).items())],
                          "plans": page_plans(code, lang)}
         if self.args.demo and path in ("/api/reports", "/api/report"):
-            # Demo pages get shared and screenshotted, and real reports can contain a VIN.
             return (200, []) if path == "/api/reports" else (404, {"error": t("Not found", lang)})
         if method == "GET" and path == "/api/reports":
             files = sorted(REPORT_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True) if REPORT_DIR.is_dir() else []
@@ -2332,7 +2287,7 @@ class DashboardApp:
         state["ecus"] = page_ecus(self.snapshot, self.elm.busy_modules() if self.elm else (), lang, self.previous, self.elm.heard if self.elm else None)
         state["explorer"] = self.explorer_view(lang)
         state["ecu_tools"] = page_ecu_tools(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang)
-        state["session"] = self.connections  # changes with every new connection, so the page can drop the last car's graphs
+        state["session"] = self.connections
         return state
 
     def explorer_view(self, lang=None):
@@ -2357,7 +2312,7 @@ class DashboardApp:
             return t("Recording is already running.", lang)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         stem, number_tried = f"drive_{datetime.now():%Y%m%d_%H%M%S}", 0
-        while True:  # never write over a recording made earlier in the same second
+        while True:
             path = LOG_DIR / (f"{stem}.csv" if not number_tried else f"{stem}_{number_tried}.csv")
             try:
                 log_file = path.open("x", newline="", encoding="utf-8-sig")
@@ -2369,7 +2324,6 @@ class DashboardApp:
         writer.writerow([t("time", lang)] + [column_title(p, lang) for p in pids])
         self.recording = {"path": path, "file": log_file, "writer": writer, "pids": pids, "rows": 0,
                           "started": time.monotonic(), "highest": {}, "speed_total": 0.0, "speed_rows": 0,
-                          # Readings taken before recording began aren't measurements from the recording.
                           "written": dict(self.reader.read_at)}
         self.last_summary = None
         return None
@@ -2379,7 +2333,6 @@ class DashboardApp:
         if not recording or self.reader is None:
             return
         values, read_at, written = self.reader.values, self.reader.read_at, recording["written"]
-        # A blank cell means no new reading came, so a value held from earlier isn't mistaken for a measurement.
         cells = ["" if values.get(p) is None or read_at.get(p) == written.get(p) else format_value(values[p]) for p in recording["pids"]]
         written.update({p: read_at.get(p) for p in recording["pids"]})
         recording["writer"].writerow([datetime.now().isoformat(timespec="milliseconds")] + cells)
@@ -2478,7 +2431,7 @@ class DashboardApp:
                 count += 1
                 await asyncio.sleep(self.args.interval)
         finally:
-            self.save_moment(elm)  # a connection lost mid-way still keeps what led up to the problem
+            self.save_moment(elm)
             self.save_drive(elm, self.snapshot)
             self.drive = None
             self.stop_recording()
@@ -2494,7 +2447,7 @@ class DashboardApp:
     async def connect(self):
         if self.copy:
             elm = ELM(car_copy.CopyTransport(self.copy))
-            elm.demo = True  # keeps it out of the saved cars, as it isn't a new visit to the car
+            elm.demo = True
             elm.device_name = t("Saved car copy")
             elm.transport.activity = self.activity
             await elm.setup()
@@ -2527,14 +2480,13 @@ class DashboardApp:
                 return
             except asyncio.CancelledError:
                 if asyncio.current_task().cancelling():
-                    raise  # the app itself is closing
+                    raise
                 self.snapshot = self.reader = self.link = self.elm = None
                 self.fail_waiting_jobs()
-                continue  # only the connection was stopped, by the Disconnect button or a car copy
+                continue
             except Exception as error:
                 self.snapshot = self.reader = self.link = self.elm = None
-                self.fail_waiting_jobs()  # or a queued command could run on the next car to connect
-                # Only a silent car proves the adapter is still there; any other failure may mean it's gone.
+                self.fail_waiting_jobs()
                 if not (isinstance(error, OBDError) and error.text in (CAR_SILENT, BUS_PROBLEM, ADAPTER_RESTARTED)):
                     self.adapter = None
                 if isinstance(error, OBDError):
@@ -2584,7 +2536,7 @@ def battery_advice(volts, running):
 
 START_TEST_SECONDS = 20
 CRANK_GOOD_VOLTS, CRANK_WEAK_VOLTS = 9.6, 9.0
-CRANK_SEEN_DROP = 0.7  # a dip smaller than this isn't a start
+CRANK_SEEN_DROP = 0.7
 
 
 async def adapter_volts(elm):
@@ -2601,7 +2553,6 @@ async def run_start_test(elm, _):
     if not resting:
         raise OBDError("The adapter did not report a voltage.")
     rest = sum(resting) / len(resting)
-    # Adapters often read high or low. The car's own reading, taken at the same moment, corrects for that.
     car = number(await elm.read_pid(0x42))
     offset = rest - car if car is not None and abs(rest - car) <= 2.5 else 0.0
     print(t("Resting voltage: {volts} V", volts=f"{rest - offset:.1f}"))
@@ -2670,7 +2621,6 @@ async def run_battery(elm, _):
         print(t("Engine: unknown, car did not answer"))
     else:
         print(t("Engine: running") if running else t("Engine: off"))
-    # On a tested car the adapter read about 1 V higher than the car's own module, across several drives.
     print("\n" + battery_advice(average if module_volts is None else module_volts, running))
     if module_volts is not None:
         print(t("This advice uses the car's module reading, which is usually more accurate than the adapter's."))
@@ -2830,7 +2780,6 @@ async def run_clear(elm, args):
     codes = await read_codes(elm)
     print_codes(codes)
     print("\n" + t("Clearing erases these codes and their saved fault data, and resets the emissions self-tests, which then need driving to finish. It does not fix the fault. Permanent codes stay until the car's own tests pass."))
-    # The web app asks for the typed confirmation before it queues this command.
     answer = getattr(args, "answer", None)
     if answer is None:
         answer = await asyncio.to_thread(input, t("Type CLEAR to continue, anything else to cancel: "))
@@ -2882,7 +2831,6 @@ async def connect_and_run(args, handler, on_adapter=None):
             await elm.setup()
             elm.vehicle = await read_identity(elm)
             try:
-                # Keep modules seen on earlier visits, so one that's silent today still gets reported.
                 saved = garage.load_car(garage.car_key(elm.vehicle)).get("vehicle", {}).get("Module name", {})
                 elm.vehicle["Module name"] = {**saved, **elm.vehicle.get("Module name", {})}
                 garage.remember_connection(elm.vehicle, elm.version, elm.protocol)
@@ -2960,7 +2908,6 @@ def main():
             run_backend(args)
             return 0
         if args.command == "profile":
-            # Fetch and check the profile first, so a mistake doesn't use up battery connecting.
             if not car_modules.local_profile_files(args.name):
                 print(t("Downloading profile {name} from OBDb ...", name=args.name), flush=True)
                 car_modules.download_profile(args.name)

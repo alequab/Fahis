@@ -13,7 +13,7 @@ def live_bytes(pid, now):
     temperature = lambda celsius: [int(celsius + 40)]
     percent = lambda value: [int(value * 255 / 100)]
     table = {
-        0x01: [0x81, 0x07, 0xE5, 0x04],  # light on, one code, evaporative test not finished
+        0x01: [0x81, 0x07, 0xE5, 0x04],
         0x03: [0x02, 0x00],
         0x04: percent(35 + 15 * wave),
         0x05: temperature(88 + 2 * math.sin(now / 30)),
@@ -53,7 +53,6 @@ def supported_bytes(base):
     return list(bits.to_bytes(4, "big"))
 
 
-# Detailed self-tests: one inside its limits, one outside them, and one that hasn't run.
 DEMO_TESTS = {
     "0600": [0x46, 0x00, 0xC0, 0x00, 0x00, 0x01],
     "0620": [0x46, 0x20, 0x80, 0x00, 0x00, 0x00],
@@ -63,7 +62,6 @@ DEMO_TESTS = {
 }
 
 
-# What the simulated engine computer reports about itself.
 DEMO_ECU = {"22F187": b"DEMO-PART-1", "22F189": b"DEMO-SW-2.0", "22F191": b"DEMO-HW-1.0", "22F195": b"DEMO-SUP-1",
             "22F197": b"Engine", "22F199": bytes.fromhex("20260115"), "22F190": DEMO_VIN.encode(), "22F100": b"DEMO PLATFORM 1.0"}
 
@@ -95,7 +93,7 @@ class DemoTransport:
 
     def reply(self, command):
         if command.startswith("01") and len(command) == 5:
-            command = command[:4]  # the last digit only says how many replies to expect
+            command = command[:4]
         if command.startswith("01") and len(command) > 5:
             payload = [0x41]
             for pid in bytes.fromhex(command[2:]):

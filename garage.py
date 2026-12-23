@@ -15,11 +15,10 @@ MAX_TEST_OUTPUT = 20_000
 MAX_NAME = 40
 MAX_TEST_HISTORY = 40
 MAX_ECU_HISTORY = 40
-TEST_HISTORY_GAP_SECONDS = 3600  # readings closer together than this are the same visit
+TEST_HISTORY_GAP_SECONDS = 3600
 MAX_REFUELS = 60
-REFUELLED_BY = 10  # percent of the tank
+REFUELLED_BY_PERCENT = 10
 UNKNOWN_CAR = "unknown-car"
-# VIN position 10 gives the model year. It repeats every 30 years, so this reads it as the most recent cycle.
 YEAR_LETTERS = "ABCDEFGHJKLMNPRSTVWXY"
 
 
@@ -44,7 +43,7 @@ def load_car(key):
     except FileNotFoundError:
         return {}
     except ValueError:
-        path.replace(path.with_suffix(".damaged"))  # keep it for inspection and start fresh
+        path.replace(path.with_suffix(".damaged"))
         return {}
 
 
@@ -68,7 +67,7 @@ def save_car(key, record):
 def remember_connection(vehicle, adapter, protocol):
     key = car_key(vehicle)
     if key == UNKNOWN_CAR:
-        return {}  # Nothing identifies this car, so a record couldn't be matched to it later.
+        return {}
     record = load_car(key)
     record.setdefault("first_seen", now())
     record["last_seen"] = now()
@@ -98,11 +97,8 @@ def remember(vehicle, section, data):
         history = record.setdefault("history", [])
         history.append({"time": now(), "light": data.get("light"), "codes": data.get("active_codes", []),
                         "stored": listed("Stored"), "pending": listed("Pending"), "permanent": listed("Permanent"),
-                        # Which computers answered, and which one reported each code. A code missing from a reading only
-                        # counts as gone if its computer answered that time.
                         "modules": sorted(codes.get("Stored", {})),
                         "where": {code: header for found in codes.values() for header, module_codes in found.items() for code in module_codes},
-                        # How far and how many warm-ups since codes were cleared. A drop between readings means a clear in between.
                         "since_clear": data.get("since_clear") or {}})
         del history[:-MAX_HISTORY]
         remember_tests(record, data.get("test_results", []))
@@ -116,7 +112,6 @@ def remember_ecus(record, ids):
         return
     log = record.setdefault("ecu_history", [])
     last = log[-1]["ids"] if log else {}
-    # Some items arrive late or not at all on a visit, so one missing now isn't a change.
     merged = {header: {**last.get(header, {}), **items} for header, items in ids.items()}
     if any(last.get(header, {}).get(item) not in (None, value) for header, items in ids.items() for item, value in items.items()) or not log:
         log.append({"time": now(), "ids": merged})
@@ -166,7 +161,7 @@ def fault_followup(record):
             for key in ("km", "warm_ups"):
                 earlier, now_ = before.get(key), since.get(key)
                 if isinstance(earlier, (int, float)) and isinstance(now_, (int, float)) and now_ < earlier:
-                    clears.add(index)  # codes were cleared after the earlier reading and before this one
+                    clears.add(index)
         before = since or before
     for case in cases.values():
         later = readings[case.pop("last_index") + 1:]
@@ -190,7 +185,6 @@ def came_back(code, module, readings, clears):
         if present(entry):
             if gone_at is not None:
                 found = {"gone": readings[gone_at]["time"], "back": entry["time"],
-                         # A clear between its last showing and its return: one just before it went missing, or while it was gone.
                          "after_clear": any(between in clears for between in range(gone_at, index + 1))}
                 gone_at = None
             seen = True
@@ -234,11 +228,10 @@ def save_session(vehicle, session):
     record.setdefault("vehicle", vehicle)
     sessions = [item for item in record.get("sessions", []) if item.get("id") != session["id"]]
     if len(sessions) == len(record.get("sessions", [])) and sessions:
-        # A new connection. A fuel level well above where the last one ended means the car was filled up in between.
         last = sessions[-1]
         before = last.get("fuel_end") if last.get("fuel_end") is not None else last.get("fuel")
         after = session.get("fuel")
-        if isinstance(before, (int, float)) and isinstance(after, (int, float)) and after - before >= REFUELLED_BY:
+        if isinstance(before, (int, float)) and isinstance(after, (int, float)) and after - before >= REFUELLED_BY_PERCENT:
             refuels = record.setdefault("refuels", [])
             refuels.append({"time": session.get("started", now()), "before": round(before, 1), "after": round(after, 1)})
             del refuels[:-MAX_REFUELS]

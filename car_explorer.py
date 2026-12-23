@@ -10,13 +10,10 @@ import time
 import car_modules
 from i18n import t
 
-# Asked of every address to see if a computer is there. Any answer counts, even a refusal: only silence means nothing.
 PRESENCE_REQUESTS = ("22F190", "1902AF", "2101")
-# Number ranges a computer may keep its own data items in, asked only in a deep map. Kia uses BCxx on its body computer.
 DEEP_RANGES = ((0xBC00, 0xBD00), (0x0100, 0x0200), (0xB000, 0xB100))
-DEEP_SILENT_LIMIT = 40  # silent replies in a row before moving on from a range
+DEEP_SILENT_LIMIT = 40
 STANDARD_ITEMS = range(0xF180, 0xF1A0)
-# Item names come from community profiles of every model by the same maker, so a gasoline car showed diesel names.
 NAMES_NOTE = "Names other than the standard F1xx items come from community profiles of other cars by the same maker, so they may not match what this car keeps there."
 
 
@@ -49,19 +46,15 @@ def describe(reply, request):
     """Turn a reply into (state, text, raw hex). States: answered, refused, empty."""
     if reply[:1] == b"\x7f":
         return "refused", car_modules.refusal_reason(reply) or "Reason not known", reply.hex(" ").upper()
-    echo = len(request) // 2  # the positive reply repeats the request after its first byte
+    echo = len(request) // 2
     data = reply[echo:]
     if not data:
         return "empty", "", ""
-    # Zeros and other binary values are real data, such as a door switch that reads 00 when closed, so only text
-    # is shown as words and everything else as the bytes themselves.
     number = int(request[2:], 16) if request[:2] == "22" else None
     raw = data.hex(" ").upper()
     if number is not None and number in STANDARD_ITEMS:
         date = car_modules.readable_date(data) if number in car_modules.IDENTITY_DATES else None
         return "answered", date or car_modules.readable_detail(data) or raw, raw
-    # Other items hold measurements, where a few bytes can happen to be letters: a real engine's E004 showed '"1I1'.
-    # So they're shown as words only when the whole value is text.
     return "answered", whole_text(data) or raw, raw
 
 
@@ -128,7 +121,7 @@ async def map_module(elm, header, known, deep=False, on_progress=None):
                         continue
                     silent = 0
                     if result[0] != "refused" or result[1] not in ("Value not available", "Request type not supported"):
-                        items.append(item_row(request, [], result))  # only items that exist are worth listing
+                        items.append(item_row(request, [], result))
     finally:
         await elm.restore_addressing()
     return items
@@ -166,8 +159,6 @@ async def read_again(elm, last):
             for request, item in before.items():
                 result = await ask(elm, module["header"], request)
                 if result is None:
-                    # Silence isn't a new value. A real car switched off mid-read gave 44 empty "changes" and an
-                    # emptied map, so a missed item keeps what it had and is only marked as missed.
                     items.append({**item, "changed": False, "before": item["raw"], "missed": True})
                     continue
                 row = item_row(request, item["names"], result)

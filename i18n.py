@@ -12,7 +12,6 @@ ARABIC = {
     'Finished: {count}': 'المكتملة: {count}',
     'Light theme': 'المظهر الفاتح',
     'Dark theme': 'المظهر الداكن',
-    # Car systems and fault details
     'ECU explorer': 'مستكشف الحواسيب',
     'ECU explorer map': 'خريطة مستكشف الحواسيب',
     "Learn how your car's computers are organised. The explorer only reads: it never switches mode, unlocks anything or writes, so nothing on the car can change. Run it parked, with the ignition ON.": 'تعرّف على تنظيم حواسيب سيارتك. المستكشف للقراءة فقط: لا يغيّر الوضع ولا يفتح أي قفل ولا يكتب، فلا يتغيّر شيء في السيارة. شغّله والسيارة متوقفة والإشعال يعمل.',
@@ -481,7 +480,6 @@ ARABIC = {
     'Stays on': 'مستمر',
     'Seen once': 'ظهر مرة واحدة',
     'No longer reported': 'لم يعد يظهر',
-    # Commands and help
     "Read fault codes and live data from a car through a Bluetooth LE ELM327 adapter. Only the clear command changes anything in the car, and it asks first.": "قراءة رموز الأعطال والبيانات المباشرة من السيارة عبر محوّل ELM327 يعمل بتقنية Bluetooth LE. أمر المسح clear هو الوحيد الذي يغيّر شيئًا في السيارة، ويطلب التأكيد أولًا.",
     "adapter's Bluetooth address (default: find one named OBD or ELM)": "عنوان Bluetooth للمحوّل (الافتراضي: البحث عن جهاز اسمه يحتوي OBD أو ELM)",
     "language: en or ar, remembered for next time": "اللغة: en أو ar، وتُحفظ للمرات القادمة",
@@ -505,7 +503,6 @@ ARABIC = {
     "stop after this many readings": "التوقف بعد هذا العدد من القراءات",
     "show simulated data, no adapter or car needed": "عرض بيانات تجريبية دون محوّل أو سيارة",
 
-    # Connection and errors
     "Looking for the adapter ...": "جارٍ البحث عن المحوّل ...",
     "Adapter not found. Check it is plugged in, the ignition is ON, and no phone is connected to it.": "لم يُعثر على المحوّل. تأكد من توصيله، ومن تشغيل الإشعال، ومن عدم اتصال أي هاتف به.",
     "This adapter does not have the expected BLE serial service (FFF0).": "هذا المحوّل لا يحتوي على خدمة BLE التسلسلية المتوقعة (FFF0).",
@@ -521,11 +518,10 @@ ARABIC = {
     "Connected. Reading everything from the car, this takes about 20 seconds ...": "تم الاتصال. جارٍ قراءة كل البيانات من السيارة، ويستغرق ذلك نحو 20 ثانية ...",
     "Reading everything, this takes about 20 seconds ...": "جارٍ قراءة كل البيانات، ويستغرق ذلك نحو 20 ثانية ...",
 
-    # Report and status
     "Adapter": "المحوّل",
     "Protocol": "البروتوكول",
     "Voltage at adapter (approximate)": "الجهد عند المحوّل (تقريبي)",
-    "Module {header}: check engine light {light}, codes: {count}": "الوحدة ⁦{header}⁩: لمبة فحص المحرك {light}، عدد الرموز {count}",
+    "Module {header}: check engine light {light}, codes: {count}": "الوحدة \u2066{header}\u2069: لمبة فحص المحرك {light}، عدد الرموز {count}",
     "ON": "مضاءة",
     "off": "مطفأة",
     "finished": "اكتمل",
@@ -536,8 +532,7 @@ ARABIC = {
     "Pending": "معلّقة",
     "Permanent": "دائمة",
     "{label}: codes {count}, modules answering {modules}": "{label}: عدد الرموز {count}، وعدد الوحدات التي استجابت {modules}",
-    # The invisible marks keep a code like 7E8 in one piece inside Arabic text.
-    "module {header}": "الوحدة ⁦{header}⁩",
+    "module {header}": "الوحدة \u2066{header}\u2069",
     "This covers engine and emissions codes; ABS, airbag and body faults usually need other tools.": "يشمل هذا رموز المحرك والانبعاثات. أعطال ABS والوسائد الهوائية والهيكل تحتاج عادةً إلى أدوات أخرى.",
     "Car report, {time}": "تقرير السيارة، {time}",
     "VEHICLE": "السيارة",
@@ -560,7 +555,6 @@ ARABIC = {
     "Calibration check": "رمز فحص المعايرة",
     "Module name": "اسم الوحدة",
 
-    # Fault code fallbacks
     "Powertrain": "نظام الدفع",
     "Chassis": "الشاسيه",
     "Body": "الهيكل",
@@ -568,7 +562,6 @@ ARABIC = {
     "{system}: manufacturer-specific code, look it up for your car's make": "{system}: رمز خاص بالشركة المصنّعة، ابحث عنه حسب نوع سيارتك",
     "{system}: generic code not in this tool's table, look it up online": "{system}: رمز عام غير موجود في جدول هذه الأداة، ابحث عنه عبر الإنترنت",
 
-    # Battery
     "Voltage at adapter: {average} V (lowest {low}, highest {high})": "الجهد عند المحوّل: {average} فولت (الأدنى {low}، والأعلى {high})",
     "Voltage at car's module: {volts} V": "الجهد عند وحدة السيارة: {volts} فولت",
     "Voltage at car's module: not available": "الجهد عند وحدة السيارة: غير متوفر",
@@ -589,7 +582,6 @@ ARABIC = {
     "The adapter did not report a voltage.": "لم يُبلغ المحوّل عن قيمة الجهد.",
     "Battery is at {volts} V. Charge it or start the engine before this long read.": "جهد البطارية {volts} فولت. اشحنها أو شغّل المحرك قبل هذه القراءة الطويلة.",
 
-    # Scan and profiles
     "{done} of {total} ...": "{done} من {total} ...",
     "Asking each possible module, this takes about a minute ...": "جارٍ سؤال كل وحدة محتملة، ويستغرق ذلك نحو دقيقة ...",
     "Modules that answered: {count}": "الوحدات التي استجابت: {count}",
@@ -627,7 +619,6 @@ ARABIC = {
     "(on this laptop)": "(على هذا الجهاز)",
     "{count} of {total} profiles. Read one with: .\\obd profile --name NAME --year YEAR": "{count} من {total} ملفات. لقراءة ملف: .\\obd profile --name NAME --year YEAR",
 
-    # Saved cars
     "No cars saved yet. A car is saved the first time it connects.": "لا توجد سيارات محفوظة بعد. تُحفظ السيارة عند أول اتصال بها.",
     "Saved cars: {count}, in {folder}": "السيارات المحفوظة: {count}، في {folder}",
     "First seen": "أول اتصال",
@@ -639,7 +630,6 @@ ARABIC = {
     "none": "لا يوجد",
     "VIN not reported": "لم يُبلغ عن رقم الهيكل",
 
-    # Clear
     "Not clearing: the engine must be off with the ignition ON.": "لم يتم المسح: يجب أن يكون المحرك متوقفًا والإشعال يعمل.",
     "Clearing erases these codes and their saved fault data, and resets the emissions self-tests, which then need driving to finish. It does not fix the fault. Permanent codes stay until the car's own tests pass.": "يمحو المسح هذه الرموز وبيانات الأعطال المحفوظة، ويعيد ضبط اختبارات الانبعاثات الذاتية التي ستحتاج بعدها إلى قيادة لتكتمل. وهو لا يصلح العطل. لا تزول الرموز الدائمة إلا بعد نجاح اختبارات السيارة.",
     "Type CLEAR to continue, anything else to cancel: ": "اكتب CLEAR للمتابعة، أو أي شيء آخر للإلغاء: ",
@@ -647,7 +637,6 @@ ARABIC = {
     "Codes cleared.": "تم مسح الرموز.",
     "The car did not confirm the clear. Run `codes` to check.": "لم تؤكد السيارة المسح. شغّل الأمر codes للتحقق.",
 
-    # Live value names
     "Engine RPM": "دورات المحرك",
     "Speed": "السرعة",
     "Coolant temp": "حرارة سائل التبريد",
@@ -700,7 +689,6 @@ ARABIC = {
     "Short O2 trim B2": "تصحيح O2 القصير B2",
     "Long O2 trim B2": "تصحيح O2 الطويل B2",
 
-    # Live value text
     "Open loop (cold)": "حلقة مفتوحة (بارد)",
     "Closed loop": "حلقة مغلقة",
     "Open loop (load)": "حلقة مفتوحة (حمل)",
@@ -728,7 +716,6 @@ ARABIC = {
     "On": "يعمل",
     "Off": "متوقف",
 
-    # Units
     "rpm": "دورة/د",
     "km/h": "كم/س",
     "C": "°م",
@@ -745,7 +732,6 @@ ARABIC = {
     "km": "كم",
     "L": "لتر",
 
-    # Self-tests
     "Misfire": "اختلال الإشعال",
     "Components": "المكوّنات",
     "Catalyst": "المحفّز",
@@ -762,7 +748,6 @@ ARABIC = {
     "Exhaust gas sensor": "حساس غاز العادم",
     "Particulate filter": "فلتر الجسيمات",
 
-    # App pages and commands
     "Fahis": "فاحص",
     "Overview": "نظرة عامة",
     "Commands": "الأوامر",
@@ -947,7 +932,7 @@ ARABIC = {
     "Engine RPM, speed, throttle and load update most often. Other values take turns, so they can be a little older.": "تتحدث دورات المحرك والسرعة وصمام الخانق وحمل المحرك باستمرار. أما القيم الأخرى فتُقرأ بالتناوب، لذلك قد تكون أقدم قليلًا.",
     "An adapter can report any version, so this doesn't prove it's a genuine ELM327 chip.": "يستطيع المحوّل أن يعلن أي إصدار، لذلك لا يثبت هذا أنه شريحة ELM327 أصلية.",
     "Not found": "غير موجود",
-    "Module {header} didn't answer this time, so its codes weren't read. Try again.": "لم تستجب الوحدة ⁦{header}⁩ هذه المرة، فلم تُقرأ رموزها. حاول مرة أخرى.",
+    "Module {header} didn't answer this time, so its codes weren't read. Try again.": "لم تستجب الوحدة \u2066{header}\u2069 هذه المرة، فلم تُقرأ رموزها. حاول مرة أخرى.",
     "Run a command on the connected car and see its result here.": "شغّل أمرًا على السيارة المتصلة واطّلع على نتيجته هنا.",
     "Connect to a car to run these commands.": "اتصل بسيارة لتشغيل هذه الأوامر.",
     "Run": "تشغيل",
@@ -1004,7 +989,6 @@ ARABIC = {
     "Needs: at least 11.8 V. Running the engine is best.": "يتطلب: 11.8 فولت على الأقل. والأفضل أن يكون المحرك يعمل.",
     "Needs: engine off and ignition ON.": "يتطلب: محركًا متوقفًا وإشعالًا يعمل.",
 
-    # Dashboard page
     "Car Dashboard": "لوحة معلومات السيارة",
     "Connecting ...": "جارٍ الاتصال ...",
     "Not connected to a car": "غير متصل بسيارة",
@@ -1028,7 +1012,7 @@ ARABIC = {
     "Check engine light is ON": "لمبة فحص المحرك مضاءة",
     "Check engine light is off": "لمبة فحص المحرك مطفأة",
     "Codes: {count}, modules answering: {modules}": "عدد الرموز {count}، وعدد الوحدات التي استجابت {modules}",
-    "Module {header}": "الوحدة ⁦{header}⁩",
+    "Module {header}": "الوحدة \u2066{header}\u2069",
     "Finished": "اكتمل",
     "Not finished": "لم يكتمل",
     "Empty": "فارغ",

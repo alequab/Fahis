@@ -19,22 +19,15 @@ STANDARD_PIDS_FILE = Path(__file__).parent / "data" / "standard-pids.json"
 OBDB_API = "https://api.github.com/repos/OBDb/{repo}/contents/signalsets/v3"
 OBDB_RAW = "https://raw.githubusercontent.com/OBDb/{repo}/HEAD/signalsets/v3/{file}"
 
-# Only read requests may be sent to modules: read codes (18, 19) and read values (21, 22).
 READ_ONLY_SERVICES = {"18", "19", "21", "22"}
 
-# Command settings this tool doesn't handle. din/dout would open a special diagnostic session,
-# which goes beyond plain reading. The others need addressing or connection setup it doesn't do.
 UNSUPPORTED_SETTINGS = {"din", "dout", "eax", "tst", "pri", "proto", "baud", "init"}
 
-# Stop asking a module after this many requests in a row get no reply.
 MAX_SILENT = 3
 
-# Mask AF leaves out "test not completed" entries. Asking for everything (FF) got a reply of 359
-# bytes from a real engine module, which came back cut off after the first frame.
 UDS_READ_CODES = "1902AF"
 KWP_READ_CODES = "1800FF00"
 FIRST_FAULT_REQUEST, LATEST_FAULT_REQUEST = "190B", "190D"
-# The standard identity items a computer can be asked for (ISO 14229), all read without unlocking anything.
 IDENTITY_ITEMS = {
     0xF100: "Maker's description", 0xF180: "Boot software", 0xF181: "Application software", 0xF182: "Application data",
     0xF183: "Boot software fingerprint", 0xF184: "Application software fingerprint", 0xF185: "Application data fingerprint",
@@ -47,7 +40,6 @@ IDENTITY_ITEMS = {
     0xF19E: "Diagnostic file name", 0xF19F: "Diagnostic file entity",
 }
 IDENTITY_DATES = {0xF18B, 0xF199, 0xF19B, 0xF19D}
-# Some computers stay silent on items they don't have instead of refusing, so one that has answered gets more room.
 SWEEP_SILENT_AFTER_ANSWER = 40
 
 
@@ -65,7 +57,7 @@ async def read_identity_items(elm, headers, on_progress=None):
             request_id, values, answered, asked = f"{int(header, 16) - 8:03X}", found.setdefault(header, []), False, 0
             for standard, group in zip((True, False, False), groups):
                 if not standard and not answered:
-                    break  # a computer that didn't answer any standard item won't answer the rest
+                    break
                 silent = 0
                 for item in group:
                     asked += 1
@@ -75,7 +67,6 @@ async def read_identity_items(elm, headers, on_progress=None):
                     reply = await elm.module_request(request_id, header, request, keep_address=True)
                     if reply is None:
                         silent += 1
-                        # Every computer asked has already answered normal requests, so all 32 standard items are worth asking.
                         if not standard and silent >= SWEEP_SILENT_AFTER_ANSWER:
                             break
                         continue
@@ -94,17 +85,13 @@ async def read_identity_items(elm, headers, on_progress=None):
     return found
 
 
-# Shortest stretch of letters and digits worth showing from a value that's partly binary.
 READABLE_RUN = 4
-# Stop asking a computer about itself after this many silent replies in a row.
 ECU_SILENT_LIMIT = 2
-# Standard identity values a computer can report about itself.
 ECU_DETAILS = (("22F187", "Part number"), ("22F189", "Software version"), ("22F191", "Hardware number"), ("22F195", "Supplier software version"),
                ("22F197", "System name"), ("22F199", "Last programmed"), ("22F190", "Stored VIN"), ("22F100", "Maker's description"))
 SEVERITY_REQUEST = "1908E0AF"
 SEVERITIES = ((0x80, "Check immediately"), (0x40, "Check at next stop"), (0x20, "Needs maintenance"))
 
-# Why a module refused a request, from its reply 7F <service> <reason>.
 REFUSALS = {
     0x10: "General refusal", 0x11: "Request type not supported", 0x12: "Request option not supported",
     0x13: "Request not understood", 0x14: "Reply would be too long", 0x21: "Busy", 0x22: "Conditions not right, such as engine state",
@@ -115,17 +102,13 @@ REFUSALS = {
     0x88: "Vehicle speed too high", 0x89: "Vehicle speed too low", 0x8F: "Needs the brake pressed", 0x90: "Needs the shifter in park",
     0x92: "Voltage too high", 0x93: "Voltage too low", 0x94: "Temporarily unavailable",
 }
-# Reasons that mean ask again, with the seconds to wait first.
 TRY_AGAIN = {0x21: 0.2, 0x78: 1, 0x94: 1}
 
-# What the other status bits of a UDS fault record mean. See ISO 15765-3 for the bits.
 STATUS_DETAILS = ((0x80, "Asking for the warning light"), (0x02, "Failed on this drive"),
                   (0x40, "Test not finished on this drive"), (0x10, "Test not finished since codes were cleared"))
 
-# Request IDs to try. Replies come from the ID plus 8, so only low digits 0-7 can be requests.
 SCAN_IDS = [i for i in range(0x700, 0x7E8) if i & 0x0F <= 7]
 
-# What the Picanto profile's signals suggest each module does. Other cars may differ.
 LIKELY_MODULES = {
     "770": "Body control (doors, belts, lights)",
     "7B3": "Climate control",
@@ -196,7 +179,7 @@ def download_profile(name):
         files = [f["name"] for f in fetch_json(OBDB_API.format(repo=repo))
                  if re.fullmatch(r"default\.json|\d{4}(-\d{4})?\.json", f["name"])]
     except urllib.error.URLError:
-        files = ["default.json"]  # the listing can be rate limited; the raw file usually isn't
+        files = ["default.json"]
 
     downloaded = {}
     for file in files:
@@ -207,7 +190,6 @@ def download_profile(name):
     folder = DOWNLOAD_DIR / profile_key(repo)
     folder.mkdir(parents=True, exist_ok=True)
     for file, profile in downloaded.items():
-        # Written whole or not at all, as a half-written profile would fail every time and never be fetched again.
         temporary = folder / f"{file}.tmp"
         temporary.write_text(json.dumps(profile), encoding="utf-8")
         os.replace(temporary, folder / file)
@@ -368,7 +350,7 @@ def decode_uds_codes(payload):
         status = body[i + 3]
         if any(body[i:i + 3]):
             if not status & 0xAF:
-                continue  # It reports tests that haven't finished, not a fault that happened.
+                continue
             state = "active" if status & 0x01 else "stored" if status & 0x08 else "pending" if status & 0x04 else "history"
             code = f"{dtc_name(body[i], body[i + 1])}-{body[i + 2]:02X}"
             if order.index(state) >= order.index(worst.get(code, "history")):
@@ -430,7 +412,6 @@ async def scan_modules(elm, ids=SCAN_IDS, on_progress=None):
             if reply is None:
                 continue
             if not getattr(reply, "complete", True):
-                # A long list needs the adapter to tell the module to carry on, which isn't automatic for every address.
                 reply = await elm.module_request(hdr, rax, UDS_READ_CODES, fc=True, wait=2) or reply
             module = {"hdr": hdr, "reply_id": rax, "name": LIKELY_MODULES.get(hdr, "Unknown module"),
                       "codes": [], "read_codes": True, "complete": getattr(reply, "complete", True)}
@@ -487,11 +468,9 @@ def readable_detail(data):
     """Show a reported value as text when it is text, and as hex when it isn't. Only filler bytes means nothing is stored."""
     text = bytes(data).rstrip(b"\x00\xff ").decode("ascii", "replace")
     if not text:
-        return None  # A real transmission computer filled its part number with FF.
+        return None
     if all(32 <= ord(character) < 127 for character in text):
         return text
-    # Some computers mix text with binary, as a real transmission did in its part number and description.
-    # The readable stretches are what a person can use, so they're shown and the binary is left out.
     runs = [" ".join(run.split()) for run in re.findall(rb"[\x20-\x7e]{%d,}" % READABLE_RUN, bytes(data)) for run in [run.decode()]]
     runs = [run for run in runs if run.strip()]
     return " · ".join(runs) if runs else bytes(data).hex(" ").upper()
@@ -508,14 +487,12 @@ async def read_ecu_details(elm, headers):
             for request, label in ECU_DETAILS:
                 reply = await elm.module_request(request_id, header, request, keep_address=True)
                 if reply is None:
-                    # A real transmission computer answered two of these, skipped one, and could still have answered more.
                     silent += 1
                     if silent >= ECU_SILENT_LIMIT:
                         break
                     continue
                 silent = 0
                 if not getattr(reply, "complete", True):
-                    # A long reply needs the adapter to tell the module to carry on, which isn't automatic for every address.
                     reply = await elm.module_request(request_id, header, request, fc=True, keep_address=True) or reply
                 if reply.startswith(b"\x62" + bytes.fromhex(request[2:])) and getattr(reply, "complete", True):
                     text = readable_date(reply[3:]) if request == "22F199" else None

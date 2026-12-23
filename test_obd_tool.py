@@ -204,7 +204,6 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_several_values_in_one_request_when_the_car_allows_it(self):
         transport = FakeTransport({
-            # 7E8's reply is cut off after its first frame, so only 7E9's complete one may be used.
             "010C0D": ["7E8 10 07 41 0C 1A F8 0D 32", "7E9 06 41 0C 1B 00 0D 33"],
             "010C": ["7E9 04 41 0C 1B 00"], "010D": ["7E9 03 41 0D 32"]})
         elm = ELM(transport)
@@ -247,7 +246,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         elm.use_counts = False
         for pid in pids:
             await elm.read_pid(pid)
-        await elm.read_pids(pids)  # the list of 4 gets no reply, so the next try is shorter
+        await elm.read_pids(pids)
         self.assertIsNone(elm.can_group)
         self.assertEqual(elm.group_size, 3)
         self.assertIn("010C0D1104", transport.sent)
@@ -266,7 +265,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
             groups.append(elm.next_group(left))
             left = [pid for pid in left if pid not in groups[-1]]
         self.assertEqual(groups, [[0x0C, 0x42], [0x0D, 0x11, 0x04]])
-        self.assertEqual(elm.next_group([0x24, 0x0C]), [0x24])  # too large to share a frame
+        self.assertEqual(elm.next_group([0x24, 0x0C]), [0x24])
         elm.group_size = obd_tool.MAX_PIDS_PER_REQUEST
         self.assertEqual(elm.next_group([0x0C, 0x0D, 0x11, 0x04, 0x05, 0x42, 0x24]), [0x0C, 0x0D, 0x11, 0x04, 0x05, 0x42])
 
@@ -299,9 +298,9 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(obd_tool.SOURCE_MISSES_ALLOWED - 1):
             for pid, value in (await elm.read_pids([0x0C, 0x0D])).items():
                 reader.store(pid, value)
-            self.assertEqual(reader.values[0x0D], 50)  # keeps the engine module's last reading
+            self.assertEqual(reader.values[0x0D], 50)
         self.assertIs(elm.can_group, True)
-        self.assertEqual(len(transport.sent) - sent, obd_tool.SOURCE_MISSES_ALLOWED - 1)  # no extra requests
+        self.assertEqual(len(transport.sent) - sent, obd_tool.SOURCE_MISSES_ALLOWED - 1)
         for _ in range(4):
             await elm.read_pids([0x0C, 0x0D])
         self.assertIs(elm.can_group, True)
@@ -317,7 +316,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
             await elm.read_pids([0x0C, 0x0D])
         self.assertIs(elm.can_group, False)
         await elm.read_pids([0x0C, 0x0D])
-        self.assertIs(elm.can_group, False)  # not yet
+        self.assertIs(elm.can_group, False)
         elm.group_off_at -= obd_tool.GROUP_RETRY_SECONDS + 1
         await elm.read_pids([0x0C, 0x0D])
         self.assertIs(elm.can_group, True)
@@ -346,7 +345,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         elm = ELM(transport)
         await elm.transport.send("0902")
         await elm.transport.send("0902")
-        await elm.transport.send("010C")  # a reply starts the count again
+        await elm.transport.send("010C")
         await elm.transport.send("0902")
         await elm.transport.send("0902")
         with self.assertRaises(OBDError) as caught:
@@ -366,7 +365,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_command["010C"]["state"], "ok")
         self.assertEqual(by_command["0105"]["state"], "trouble")
         self.assertEqual(by_command["0111"]["state"], "lost")
-        self.assertEqual(by_command["0902"]["reply"], [])  # it identifies the car
+        self.assertEqual(by_command["0902"]["reply"], [])
         self.assertTrue(by_command["0902"]["hidden"])
         self.assertNotIn("4B 4E 41", str(view))
         self.assertIn("no reply", view["review"]["findings"][0]["text"])
@@ -410,13 +409,13 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         elm.vehicle = {"Module name": {"7E8": "ECM", "7E9": "TCM"}}
         await elm.setup()
         records = await obd_tool.read_module_records(elm)
-        self.assertEqual([r["hdr"] for r in records], ["7E0"])  # the demo's transmission keeps no records
+        self.assertEqual([r["hdr"] for r in records], ["7E0"])
         page = obd_tool.page_module_records(records, "en")
         states = {item["short"]: item["state"] for item in page[0]["codes"]}
         self.assertEqual(states, {"P0171": "active", "P0455": "history"})
         results = await obd_tool.read_test_results(elm)
         groups = obd_tool.page_test_results(results, "en")
-        self.assertEqual(groups[0]["name"], "Oxygen sensor B1S2")  # the one outside its limits comes first
+        self.assertEqual(groups[0]["name"], "Oxygen sensor B1S2")
         self.assertEqual(groups[0]["tests"][0]["state"], "fail")
         self.assertEqual(groups[0]["tests"][0]["value"], "1.2 V")
         self.assertEqual(groups[0]["tests"][0]["limits"], "0.1 - 1")
@@ -491,9 +490,9 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         sizes = {0x0C: 2, 0x0D: 1}
         split = lambda data: obd_tool.split_group(obd_tool.Reply(bytes(data)), sizes, {0x0C, 0x0D})
         self.assertEqual(split([0x41, 0x0C, 1, 2, 0x0D, 3]), {0x0C: bytes([1, 2]), 0x0D: bytes([3])})
-        self.assertEqual(split([0x41, 0x0C, 1, 2, 0x0D]), {})  # cut short
-        self.assertEqual(split([0x41, 0x0C, 1, 2, 0x05, 3]), {})  # not asked for
-        self.assertEqual(split([0x7F, 0x01, 0x12]), {})  # a refusal
+        self.assertEqual(split([0x41, 0x0C, 1, 2, 0x0D]), {})
+        self.assertEqual(split([0x41, 0x0C, 1, 2, 0x05, 3]), {})
+        self.assertEqual(split([0x7F, 0x01, 0x12]), {})
         cut = obd_tool.Reply(bytes([0x41, 0x0C, 1, 2]))
         cut.complete = False
         self.assertEqual(obd_tool.split_group(cut, sizes, {0x0C}), {})
@@ -526,14 +525,13 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
             await reader.step()
         self.assertTrue(elm.can_group)
         self.assertTrue(all(reader.values[pid] != 0 or pid in (0x07,) for pid in (0x0C, 0x05, 0x10)))
-        # The first update tries it with 2 slow values, then each later one takes 8.
         self.assertEqual(reader.next_slow, (2 + 2 * obd_tool.GROUP_SLOW_PER_STEP) % len(reader.slow))
 
     def test_values_are_marked_only_once_they_are_old(self):
         reader = obd_tool.LiveReader(ELM(FakeTransport({})), [0x0C, 0x05], {0x0C: 800.0, 0x05: 90})
         self.assertIsNone(reader.age_note(0x0C))
         self.assertIsNone(reader.age_note(0x05))
-        reader.read_at[0x05] -= obd_tool.FAST_STALE_SECONDS + 1  # normal for a slow value
+        reader.read_at[0x05] -= obd_tool.FAST_STALE_SECONDS + 1
         self.assertIsNone(reader.age_note(0x05))
         reader.read_at[0x05] -= obd_tool.SLOW_STALE_SECONDS
         self.assertIn("seconds ago", reader.age_note(0x05))
@@ -547,11 +545,11 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         reader = obd_tool.LiveReader(ELM(transport), pids, {0x0C: 800.0, 0x05: 90, 0x0F: 58, 0x10: 6.75})
         for pid in pids:
             reader.read_at[pid] -= 1
-        await reader.step()  # reads RPM, then only two of the three slow values
+        await reader.step()
         self.assertFalse(reader.engine_running)
         self.assertIsNone(reader.age_note(0x0C))
         self.assertEqual(reader.age_note(0x10), "Read before the engine stopped")
-        reader.store(0x10, 0.0)  # the mark goes once the value is read again
+        reader.store(0x10, 0.0)
         self.assertIsNone(reader.age_note(0x10))
         reader.read_at[0x10] -= 1
         reader.store(0x0C, 800.0)
@@ -611,7 +609,7 @@ class FaultDataTests(unittest.TestCase):
         self.assertEqual(obd_tool.describe_dtc("P1102", "en"), "HO2S11 Heater Circuit High Voltage (Kia)")
         self.assertEqual(list(dtc_codes.oem_meanings("P1102")), ["Kia"])
         self.assertEqual(obd_tool.describe_dtc("P0420", "en"), obd_tool.lookup_dtc("P0420", "en"))
-        dtc_codes.set_car_make("Hyundai")  # no list for this make, so it stays honest
+        dtc_codes.set_car_make("Hyundai")
         self.assertIn("manufacturer-specific", obd_tool.describe_dtc("P1102", "en"))
 
     def test_only_manufacturer_ranges_are_in_the_maker_lists(self):
@@ -800,12 +798,12 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(car_modules.usable_command(good), ("7D1", "7D9", "22", "4000"))
         self.assertEqual(car_modules.usable_command({"hdr": "7D1", "cmd": {"21": "01"}})[1], "7D9")
         bad = [
-            {**good, "din": "03"},                              # opens a special session
+            {**good, "din": "03"},
             {**good, "eax": "12"},
-            {**good, "cmd": {"2E": "F190"}},                    # write
-            {**good, "cmd": {"14": "FFFFFF"}},                  # clear codes
-            {**good, "cmd": {"22": "40;00"}},                   # could inject another command
-            {**good, "hdr": "18DA"},                            # 29-bit
+            {**good, "cmd": {"2E": "F190"}},
+            {**good, "cmd": {"14": "FFFFFF"}},
+            {**good, "cmd": {"22": "40;00"}},
+            {**good, "hdr": "18DA"},
             {**good, "hdr": "7DF"},
             {**good, "filter": {"from": 2020}},
         ]
@@ -1222,7 +1220,6 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         job.status = "done"
         _, done = await app.api("GET", "/api/jobs", {"known": later["version"]}, {})
         self.assertEqual(done["jobs"][0]["status"], "done")
-        # Without a version, the answer is the plain list as before.
         self.assertEqual((await app.api("GET", "/api/jobs", {}, {}))[1][0]["id"], job.number)
 
     def test_explorer_view_is_built_once_per_map_and_language(self):
@@ -1259,7 +1256,6 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     def test_readme_opens_with_basmala_then_arabic_then_english(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        # The opening is one plain Kufic picture with both lines in its alt text: the GitHub phone app loads no <picture>.
         opening = readme.index('<img src="docs/readme/opening-kufic.svg"')
         alt = readme[opening:readme.index(">", opening)]
         self.assertLess(opening, 60)
@@ -1300,7 +1296,6 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("TcpListener", window, "no network port")
         self.assertIn('const REQUEST_KINDS: [&str; 3] = ["state", "i18n", "api"];', window)
         self.assertIn("own_page", window)
-        # The debugging port that tests use must never be in a release build.
         debug_port = window.index("FAHIS_DEBUG_PORT")
         self.assertIn("if cfg!(debug_assertions) {", window[debug_port - 300:debug_port])
         capability = json.loads((ROOT / "src-tauri" / "capabilities" / "default.json").read_text(encoding="utf-8"))
@@ -1451,7 +1446,6 @@ class StandardValueTests(unittest.TestCase):
         self.assertEqual(car_modules.decode_standard(0xFE, b"\x00"), [])
 
     def test_tested_decoders_stay_first(self):
-        # OBDb's definition of this PID gave -210 on a reply that really means about 1.
         self.assertAlmostEqual(LIVE_PIDS[0x5D][2](bytes.fromhex("6981")), 1.0, places=0)
         self.assertIn(0x5D, LIVE_PIDS)
 
@@ -1540,7 +1534,7 @@ class LongSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.app.charging_lasting())
         self.app.charging_since = now - obd_tool.CHARGING_RESTING_ALERT_SECONDS - 1
         self.assertTrue(self.app.charging_lasting())
-        self.app.reader.values = {0x42: 11.9, 0x0C: 2000.0}  # draining the battery, and the wait starts again
+        self.app.reader.values = {0x42: 11.9, 0x0C: 2000.0}
         self.app.track_charging()
         self.assertFalse(self.app.charging_lasting())
         self.app.charging_since = now - obd_tool.CHARGING_ALERT_SECONDS - 1
@@ -1643,7 +1637,7 @@ class RecordingTests(unittest.IsolatedAsyncioTestCase):
         recording = self.app.recording
         self.app.stop_recording()
         self.assertTrue(recording["file"].closed)
-        self.app.stop_recording()  # safe to call again
+        self.app.stop_recording()
 
     async def test_api(self):
         code, data = await self.app.api("POST", "/api/record", {}, {"on": True, "lang": "en"})
@@ -2433,17 +2427,14 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         found = car_analysis.check_followup({"followup": [case]})[0]
         self.assertEqual(found["state"], "bad")
         self.assertIn("came back after the codes were cleared", found["text"])
-        # Gone and back with no clear seen, as in readings saved before clears were tracked.
         came_back = [{"time": "2026-11-01T10:00:00", "codes": ["P0700"]}, {"time": "2026-11-02T10:00:00", "codes": []},
                      {"time": "2026-11-09T10:00:00", "codes": ["P0700"]}]
         case = garage.fault_followup({"history": came_back})[0]
         self.assertFalse(case["returned"]["after_clear"])
         self.assertEqual(car_analysis.check_followup({"followup": [case]})[0]["values"]["gone"], "2026-11-02")
-        # Its computer being silent isn't the code going away.
         silent = [reading("2026-11-01T10:00:00", ["P0700"]), reading("2026-11-02T10:00:00", [], modules=["7E9"]),
                   reading("2026-11-09T10:00:00", ["P0700"])]
         self.assertIsNone(garage.fault_followup({"history": silent})[0]["returned"])
-        # A clear seen while the code stays gone isn't a return.
         stays_gone = cleared[:2] + [reading("2026-11-09T10:00:00", [], km=40)]
         self.assertIsNone(garage.fault_followup({"history": stays_gone})[0]["returned"])
 
@@ -2570,7 +2561,6 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         return output.getvalue()
 
     async def test_start_test_corrects_the_adapter_reading_and_judges_the_dip(self):
-        # The adapter reads 1 V above the car (13.0 against 12.0), so a dip to 10.9 at the adapter is 9.9 at the battery.
         text = await self.start_test([13.0, 13.0, 13.0, 13.0, 12.9, 10.9, 14.8], car="2E E0")
         self.assertIn("Resting voltage: 12.0 V", text)
         self.assertIn("Lowest voltage while starting: 9.9 V", text)
@@ -2619,7 +2609,6 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rating(1000, 2, True, size=3, seconds=0.22), ("", "Average"))
         self.assertEqual(rating(1000, 2, False), ("bad", "Slow"))
         self.assertEqual(rating(1000, 60, True), ("bad", "Unreliable"))
-        # On a real car the first grouped request was lost, and the rating said "Slow" until grouping was settled.
         self.assertIsNone(rating(1000, 2, None))
 
 
@@ -2692,7 +2681,6 @@ class EcuToolTests(unittest.IsolatedAsyncioTestCase):
         found = await car_modules.read_identity_items(ELM(Transport()), ["7E8"])
         self.assertEqual(found["7E8"], [{"item": "F187", "label": "Part number", "text": "ABC12"},
                                         {"item": "F18B", "label": "Manufacturing date", "text": "2017-04-05"}])
-        # All 32 standard items, all 128 maker items before them (each refused), then a limited run of silence after.
         self.assertEqual(len(Transport.asked), 32 + 128 + car_modules.SWEEP_SILENT_AFTER_ANSWER)
         self.assertTrue(all(command[:2] in car_modules.READ_ONLY_SERVICES for command in Transport.asked))
 
@@ -2774,7 +2762,7 @@ class ExplorerCar:
             return ["7E8 03 7F 22 31"]
         if self.header == "770":
             if command == "22F190":
-                return ["778 03 7F 22 11"]  # refuses, but that still shows it's there
+                return ["778 03 7F 22 11"]
             if command == "22BC03":
                 return [f"778 06 62 BC 03 00 {self.door:02X} 00"]
             if command == "22F187":
@@ -2820,7 +2808,7 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
         car = ExplorerCar()
         elm = ELM(car)
         first = await car_explorer.explore(elm, "Kia", 2017, say=lambda text: None)
-        car.door = 0x01  # a door was opened
+        car.door = 0x01
         again = await car_explorer.read_again(elm, first)
         body = next(module for module in again["modules"] if module["header"] == "778")
         changed = [item["request"] for item in body["items"] if item["changed"]]
@@ -2841,7 +2829,6 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(car_explorer.describe(bytes.fromhex("62F187"), "22F187")[0], "empty")
         self.assertEqual(car_explorer.describe(bytes.fromhex("62F18B20170302"), "22F18B")[1], "2017-03-02", "dates are shown as dates")
         self.assertEqual(car_explorer.describe(bytes.fromhex("610112345678"), "2101"), ("answered", "12 34 56 78", "12 34 56 78"))
-        # A real gasoline engine's E004 measurements held the bytes 22 31 49 31, which were shown as the word '"1I1'.
         measured = "BFC0FE032823000063108B10" + "22314931" + "1100E6092D0C0007861A"
         self.assertEqual(car_explorer.describe(bytes.fromhex("62E004" + measured), "22E004")[1], bytes.fromhex(measured).hex(" ").upper())
         self.assertEqual(car_explorer.describe(bytes.fromhex("62BC01" + b"ABCD".hex() + "00"), "22BC01")[1], "ABCD", "whole text stays text")
@@ -2875,7 +2862,6 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
             await obd_tool.run_explore_again(ELM(ExplorerCar()), None)
 
     async def test_read_again_with_the_car_switched_off_keeps_the_map(self):
-        # A real car switched off during "read again" gave 44 empty "changes" and would have emptied the saved map.
         car = ExplorerCar()
         elm = ELM(car)
         elm.demo = True

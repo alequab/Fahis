@@ -18,11 +18,9 @@ COPY_FORMAT = "fahis-car-copy"
 COPY_VERSION = 1
 COPY_NAME = re.compile(r"car_\d{8}_\d{6}(_\d+)?\.json")
 MAX_COPY_BYTES = 30 * 1024 * 1024
-# Replies kept for each request. Live values change, so several are kept to play back in turn.
 REPLIES_KEPT = 300
 DEFAULT_HEADER = "7DF"
 KEPT_ADAPTER_COMMANDS = ("ATZ", "ATDPN", "AT@1", "ATRV")
-# Requests that change the car's memory. They are never kept, and a copy never pretends to carry them out.
 CHANGING_SERVICES = ("04", "14", "2E", "2F", "31", "34", "3B", "3D")
 REPLAY_DELAY_SECONDS = 0.04
 

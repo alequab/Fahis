@@ -1,5 +1,3 @@
-// Desktop window for Fahis. Starts the Python backend, which owns the adapter, and passes the page's requests
-// to it through a private pipe. There's no web server and no open network port.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
@@ -20,7 +18,6 @@ const REQUEST_KINDS: [&str; 3] = ["state", "i18n", "api"];
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const BACKEND_EXIT_WAIT: Duration = Duration::from_secs(6);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-// Where the source checkout is, for running without an installer. The installed app carries its own backend.
 const SOURCE_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "\\..");
 
 #[derive(Default)]
@@ -83,11 +80,8 @@ fn backend_command(app: &AppHandle, demo: bool) -> Result<Command, (&'static str
     if demo {
         args.push("--demo".into());
     }
-    // Test builds always run the source code. Tauri copies the bundled backend next to them too, but that copy is
-    // only as new as the last installer build, so running it would test old code.
     let bundled = app.path().resource_dir().ok().map(|folder| folder.join("backend").join("fahis-backend.exe"));
     if let Some(exe) = bundled.filter(|exe| exe.exists() && !cfg!(debug_assertions)) {
-        // The installed app saves in the user's own folder rather than beside its program files.
         let data = app.path().app_data_dir().map(|folder| folder.join("data")).unwrap_or_else(|_| PathBuf::from("."));
         std::fs::create_dir_all(&data).ok();
         let mut command = Command::new(exe);
@@ -120,14 +114,13 @@ fn start_backend(app: &AppHandle, backend: Arc<Backend>, demo: bool) -> Result<(
     let handle = app.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            // A line that isn't a reply can't be matched to a request, so its timeout handles it.
             let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
             let Some(id) = reply["id"].as_u64() else { continue };
             if let Some(sender) = backend.waiting.lock().unwrap().remove(&id) {
                 let _ = sender.send(reply);
             }
         }
-        backend.waiting.lock().unwrap().clear(); // waiting requests now fail with "backend stopped"
+        backend.waiting.lock().unwrap().clear();
         *backend.stdin.lock().unwrap() = None;
         if !backend.quitting.load(Ordering::SeqCst) {
             fail(&handle, "The Fahis backend stopped unexpectedly.", "توقفت الخدمة الخلفية لبرنامج فاحص بشكل غير متوقع.");
@@ -138,10 +131,7 @@ fn start_backend(app: &AppHandle, backend: Arc<Backend>, demo: bool) -> Result<(
 
 fn stop_backend(backend: &Backend) {
     backend.quitting.store(true, Ordering::SeqCst);
-    // The backend disconnects from the adapter when its pipe closes.
     backend.stdin.lock().unwrap().take();
-    // Give it time to tell the adapter to stop, let go of Bluetooth and save the drive and any recording.
-    // Killing it sooner could leave the adapter held, so the next start can't find it.
     if let Some(mut child) = backend.child.lock().unwrap().take() {
         let deadline = std::time::Instant::now() + BACKEND_EXIT_WAIT;
         while std::time::Instant::now() < deadline {
@@ -158,7 +148,6 @@ fn main() {
     let demo = std::env::args().any(|arg| arg == "--demo");
     let backend = Arc::new(Backend::default());
     let app = tauri::Builder::default()
-        // The adapter serves one program at a time, so a second copy could never connect.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -176,8 +165,6 @@ fn main() {
                 return Ok(());
             }
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-            // Test builds can open a remote-debugging port, so the page can be checked the same way as before.
-            // Release builds never do, as the port would let other programs on the laptop drive the window.
             if cfg!(debug_assertions) {
                 if let Ok(port) = std::env::var("FAHIS_DEBUG_PORT") {
                     if port.chars().all(|c| c.is_ascii_digit()) {
@@ -190,7 +177,6 @@ fn main() {
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(380.0, 500.0)
                 .background_color(tauri::window::Color(0x13, 0x1b, 0x1a, 0xff))
-                // Only the app's own page loads in the window. Web links open in the normal browser.
                 .on_navigation(|url| {
                     if own_page(url) {
                         return true;

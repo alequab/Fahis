@@ -6,27 +6,27 @@ Readings arrive a few times a second at best, so fast events can be missed.
 import statistics
 from collections import deque
 
-# Roughly stoichiometric air to fuel ratio, and grams per litre, for gasoline.
+from garage import REFUELLED_BY_PERCENT
+
 GASOLINE_AIR_RATIO = 14.7
 GASOLINE_GRAMS_PER_LITRE = 745
 
-WARM_COOLANT = 70          # C, from which fuel trims and sensors are judged
+WARM_COOLANT = 70
 DRIVING_KMH = 20
-LONGEST_GAP_SECONDS = 5    # a longer gap between updates isn't counted as driving time
-TRIM_WARN, TRIM_BAD = 10, 25                # percent of fuel added or removed
-ROUGH_IDLE_RPM = 80                         # spread of idle speed
-IDLE_BELOW_RPM = 1300                       # faster than this with the car stopped is someone pressing the pedal
-PEDAL_REST_MARGIN = 3                       # percent above the lowest pedal reading that still counts as released
-ENGINE_SETTLED_SECONDS = 5                  # after stopping, before intake pressure is compared with the outside air
-PLAUSIBLE_FUEL_USE = (2, 60)                # L/100km; outside this the estimate is wrong, so it isn't shown
-HARD_ACCELERATION, HARD_BRAKING = 10, -12   # km/h gained or lost each second
-COLD_AFTER_SECONDS = 900                    # an engine still cold after this long may have a thermostat stuck open
+LONGEST_GAP_SECONDS = 5
+TRIM_WARN, TRIM_BAD = 10, 25
+ROUGH_IDLE_RPM = 80
+IDLE_BELOW_RPM = 1300
+PEDAL_REST_MARGIN = 3
+ENGINE_SETTLED_SECONDS = 5
+PLAUSIBLE_FUEL_USE = (2, 60)
+HARD_ACCELERATION, HARD_BRAKING = 10, -12
+COLD_AFTER_SECONDS = 900
 EVAP_CODES = {"P0440", "P0441", "P0442", "P0455", "P0456", "P0457"}
-REFUELLED_BY = 10                           # percent of the tank
 SAMPLES_NEEDED = 12
-COLD_COOLANT = 45                           # C, at or below which a start counts as cold
-COLD_START_WITHIN = 90                      # seconds of running by which the connection must have begun
-COLD_WINDOW = 180                           # seconds after a cold start that sensors are watched
+COLD_COOLANT = 45
+COLD_START_WITHIN = 90
+COLD_WINDOW = 180
 RECENT_CLEAR_KM, RECENT_CLEAR_WARM_UPS = 200, 20
 ATTENTION = ("bad", "warn")
 
@@ -85,20 +85,20 @@ class DriveStats:
         self.seconds = {"total": 0.0, "running": 0.0, "idle": 0.0, "moving": 0.0}
         self.distance_km = self.fuel_litres = 0.0
         self.hard_accelerations = self.hard_brakings = 0
-        self.speed_before = None  # (time, km/h)
-        self.pushing = 0          # 1 while a hard acceleration is under way, -1 for braking
+        self.speed_before = None
+        self.pushing = 0
         self.trim_idle, self.trim_driving = Tally(), Tally()
         self.idle_rpm = deque(maxlen=600)
         self.front_o2, self.rear_o2 = Tally(), Tally()
         self.running_volts = Tally()
-        self.engine_off_gap = Tally()  # intake pressure minus barometric pressure with the engine stopped
+        self.engine_off_gap = Tally()
         self.fuel_at_start = None
-        self.pedal_rest = None      # the lowest pedal reading seen, which is the pedal released
-        self.cold_start = None      # whether this connection began with a cold engine, once known
-        self.closed_after = self.warm_after = None  # seconds of running before closed loop, and before warm
+        self.pedal_rest = None
+        self.cold_start = None
+        self.closed_after = self.warm_after = None
         self.cold_rear_high = None
         self.fuel_now = None
-        self.stopped_since = None   # when the engine was first seen stopped
+        self.stopped_since = None
 
     def update(self, values, read_at, now):
         """Take in the latest values. `read_at` says when each was read, so a held value isn't counted twice."""
@@ -318,7 +318,7 @@ def check_fuel_cap(stats, values, snapshot, previous):
     now = number(values.get(0x2F)) if stats.fuel_at_start is None else stats.fuel_at_start
     earlier = [level for level in previous.get("fuel", []) if number(level) is not None]
     title = t("Fuel cap")
-    if now is not None and earlier and now - min(earlier) >= REFUELLED_BY:
+    if now is not None and earlier and now - min(earlier) >= REFUELLED_BY_PERCENT:
         return finding("fuel_cap", title, "warn", t("{codes} appeared and fuel was added recently ({before}% to {now}%). A fuel cap left loose after filling up is the commonest cause. Tighten it until it clicks. The code can take a few drives to go."),
                        "exhaust", codes=", ".join(leak), before=round(min(earlier)), now=round(now))
     return finding("fuel_cap", title, "warn", t("{codes} means fuel vapour is escaping. Check first that the fuel cap is tight and its seal isn't cracked, as that's the commonest cause."),
@@ -481,10 +481,8 @@ def used_car_check(snapshot, values, model_year=None):
     if number(distance) is None and number(warm_ups) is None and not distance and not warm_ups:
         found.append(finding("cleared", title, "unknown", t("This car doesn't report how long ago its codes were cleared."), "status"))
     elif (number(distance) is not None and distance < RECENT_CLEAR_KM) or (number(warm_ups) is not None and warm_ups < RECENT_CLEAR_WARM_UPS):
-        # Cars differ in which of the two they report, so each is named only if it's there.
         since = t("{distance} km ago") if warm_ups is None else t("{warm_ups} warm-ups ago") if distance is None else t("{distance} km and {warm_ups} warm-ups ago")
         if stored or pending:
-            # Clearing erases every code, so any there now was set again since. The clear didn't hide them for long.
             found.append({**finding("cleared", title, "bad", t("Fault codes were cleared only {since}, and these have been set again since: {codes}. Clearing didn't fix them, so the faults are real and still there."),
                                     "status", distance=distance, warm_ups=warm_ups, codes=", ".join(stored + [code for code in pending if code not in stored])), "since": since})
         else:
@@ -566,7 +564,7 @@ def drive_summary(stats):
     moving_hours = stats.seconds["moving"] / 3600
     use = stats.fuel_litres / stats.distance_km * 100 if stats.distance_km >= 0.5 and stats.fuel_litres else None
     low, high = PLAUSIBLE_FUEL_USE
-    believable = use is None or low <= use <= high or stats.distance_km < 3  # short trips are mostly idling
+    believable = use is None or low <= use <= high or stats.distance_km < 3
     use = use if use is not None and low <= use <= high else None
     speed, rpm = stats.ranges.get(0x0D), stats.ranges.get(0x0C)
     return [

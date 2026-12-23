@@ -10,7 +10,6 @@ OEM_CODES_FILE = Path(__file__).parent / "data" / "dtc_oem.json"
 PLANS_FILE = Path(__file__).parent / "data" / "repair_plans.json"
 PLANS_ARABIC_FILE = Path(__file__).parent / "data" / "repair_plans_ar.json"
 
-# The first characters of a VIN name the maker. Only makes with a code list are here, longest prefix first.
 VIN_MAKERS = {
     "KNA": "Kia", "KNC": "Kia", "KND": "Kia", "KNE": "Kia", "U5Y": "Kia", "U6Y": "Kia", "3KP": "Kia",
     "JTH": "Lexus", "JTJ": "Lexus", "JT": "Toyota", "4T": "Toyota", "5T": "Toyota", "2T": "Toyota",

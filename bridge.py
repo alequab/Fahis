@@ -35,7 +35,7 @@ async def answer(app, line):
             body = payload.get("body") if isinstance(payload.get("body"), dict) else {}
             status, data = await app.api(payload.get("method"), payload.get("path"), query, body)
             return {"id": request_id, "status": status, "data": data}
-    except Exception as error:  # The page waits for every answer, so a failure must still send one.
+    except Exception as error:
         return {"id": request_id, "status": 500, "data": {"error": str(error) or type(error).__name__}}
     return {"id": request_id, "status": 404, "data": {"error": "Not found"}}
 
