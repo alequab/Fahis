@@ -6,7 +6,8 @@ Readings arrive a few times a second at best, so fast events can be missed.
 import statistics
 from collections import deque
 
-from garage import REFUELLED_BY_PERCENT
+import car_address
+from garage import REFUELLED_BY_PERCENT, test_keys
 
 GASOLINE_AIR_RATIO = 14.7
 GASOLINE_GRAMS_PER_LITRE = 745
@@ -20,7 +21,7 @@ IDLE_BELOW_RPM = 1300
 PEDAL_REST_MARGIN = 3
 ENGINE_SETTLED_SECONDS = 5
 PLAUSIBLE_FUEL_USE = (2, 60)
-HARD_ACCELERATION, HARD_BRAKING = 10, -12
+HARD_ACCELERATION, HARD_BRAKING, PUSH_ENDS_BELOW = 10, -12, 4
 COLD_AFTER_SECONDS = 900
 EVAP_CODES = {"P0440", "P0441", "P0442", "P0455", "P0456", "P0457"}
 SAMPLES_NEEDED = 12
@@ -28,6 +29,13 @@ COLD_COOLANT = 45
 COLD_START_WITHIN = 90
 COLD_WINDOW = 180
 RECENT_CLEAR_KM, RECENT_CLEAR_WARM_UPS = 200, 20
+TREND_KM = 3
+TESTS_CHARTED = 3
+OXYGEN_MONITORS, CONSTANT_TESTS = range(0x01, 0x11), range(0x01, 0x05)
+NEAR_LIMIT = 0.1
+VISITS_TO_TRUST = 3
+COUNTER_TOP = 65535
+CHANCES_TO_JUDGE = 50
 ATTENTION = ("bad", "warn")
 
 
@@ -88,6 +96,7 @@ class DriveStats:
         self.speed_before = None
         self.pushing = 0
         self.trim_idle, self.trim_driving = Tally(), Tally()
+        self.trim_idle_2, self.trim_driving_2 = Tally(), Tally()
         self.idle_rpm = deque(maxlen=600)
         self.front_o2, self.rear_o2 = Tally(), Tally()
         self.running_volts = Tally()
@@ -104,7 +113,7 @@ class DriveStats:
         """Take in the latest values. `read_at` says when each was read, so a held value isn't counted twice."""
         get = lambda pid: number(values.get(pid))
         rpm, speed, coolant = get(0x0C), get(0x0D), get(0x05)
-        running = rpm is not None and rpm > 0
+        running = rpm is not None and rpm > 0 and now - (read_at.get(0x0C) or now) <= LONGEST_GAP_SECONDS
         warm = coolant is not None and coolant >= WARM_COOLANT
         closed = str(values.get(0x03, "")).startswith("Closed loop")
         if self.fuel_at_start is None:
@@ -154,14 +163,14 @@ class DriveStats:
                 if push and push != self.pushing:
                     self.hard_accelerations += push == 1
                     self.hard_brakings += push == -1
-                self.pushing = push
+                self.pushing = push or (self.pushing if change * self.pushing >= PUSH_ENDS_BELOW else 0)
             self.speed_before = (now, speed)
-        if running and warm and closed and {0x06, 0x07} & fresh and get(0x06) is not None and get(0x07) is not None:
-            total = values[0x06] + values[0x07]
-            if not speed:
-                self.trim_idle.add(total)
-            elif speed >= DRIVING_KMH:
-                self.trim_driving.add(total)
+        for short, long, at_idle, at_speed in ((0x06, 0x07, self.trim_idle, self.trim_driving), (0x08, 0x09, self.trim_idle_2, self.trim_driving_2)):
+            if running and warm and closed and {short, long} & fresh and get(short) is not None and get(long) is not None:
+                if not speed:
+                    at_idle.add(values[short] + values[long])
+                elif speed >= DRIVING_KMH:
+                    at_speed.add(values[short] + values[long])
         if running and warm and not speed and released and rpm < IDLE_BELOW_RPM and 0x0C in fresh:
             self.idle_rpm.append(rpm)
         if running and warm and closed:
@@ -189,8 +198,10 @@ def finding(key, title, state, text, system, **values):
 
 
 def check_mixture(stats):
-    idle = stats.trim_idle.average if stats.trim_idle.count >= SAMPLES_NEEDED else None
-    driving = stats.trim_driving.average if stats.trim_driving.count >= SAMPLES_NEEDED else None
+    """Judge the fuel adjustment, from whichever side of the engine is further off."""
+    enough = lambda tally: tally.average if tally.count >= SAMPLES_NEEDED else None
+    banks = [(enough(stats.trim_idle), enough(stats.trim_driving)), (enough(stats.trim_idle_2), enough(stats.trim_driving_2))]
+    idle, driving = max(banks, key=lambda bank: max((abs(value) for value in bank if value is not None), default=-1))
     known = [value for value in (idle, driving) if value is not None]
     title = t("Fuel mixture")
     if not known:
@@ -316,7 +327,7 @@ def check_fuel_cap(stats, values, snapshot, previous):
     if not leak:
         return None
     now = number(values.get(0x2F)) if stats.fuel_at_start is None else stats.fuel_at_start
-    earlier = [level for level in previous.get("fuel", []) if number(level) is not None]
+    earlier = [level for level in previous.get("fuel", []) if number(level) is not None][-2:]
     title = t("Fuel cap")
     if now is not None and earlier and now - min(earlier) >= REFUELLED_BY_PERCENT:
         return finding("fuel_cap", title, "warn", t("{codes} appeared and fuel was added recently ({before}% to {now}%). A fuel cap left loose after filling up is the commonest cause. Tighten it until it clicks. The code can take a few drives to go."),
@@ -326,41 +337,61 @@ def check_fuel_cap(stats, values, snapshot, previous):
 
 
 def headroom(result, value=None):
-    """How far a self-test value is from the nearest limit that is really set, as a share from 0 (at it) to 1. None if no limit is set."""
+    """How far a self-test value is from the nearest limit that is really set, as a share from 0 (at it) to 1, or below 0 outside it.
+
+    None if no limit is set, or if this test only reports a fixed setting rather than something the car measured.
+    """
     value = result["value"] if value is None else value
     low, high = result["low"], result["high"]
     has_low, has_high = not result.get("open_low", low == 0), not result.get("open_high", False)
-    if has_low and has_high and high > low:
-        return min(value - low, high - value) / (high - low)
-    if has_high and high > 0:
-        return (high - value) / high
-    if has_low and low > 0 and value > 0:
-        return (value - low) / value
-    return None
+    if (result.get("monitor") in OXYGEN_MONITORS and result.get("test") in CONSTANT_TESTS) or not (has_low or has_high):
+        return None
+    if has_low and has_high:
+        return min(value - low, high - value) / (high - low) if high > low else None
+    limit, room = (high, high - value) if has_high else (low, value - low)
+    scale = max(abs(limit), abs(value))
+    return min(room / scale, 1) if scale else None
 
 
-def near_limit(result):
-    """Whether a passing self-test sits within a tenth of a limit that is really set."""
-    room = headroom(result)
-    return room is not None and room < 0.1
+def near_limit(result, value=None):
+    """Whether a self-test value sits within a tenth of a limit that is really set."""
+    room = headroom(result, value)
+    return room is not None and room < NEAR_LIMIT
 
 
-def check_self_tests(snapshot, monitor_name):
-    results = [result for result in snapshot.get("test_results") or [] if result.get("value") is not None]
+def past_values(previous, key):
+    """One self-test's values from earlier visits, oldest first."""
+    entries = [entry["values"] for entry in (previous or {}).get("test_history", []) if isinstance(entry, dict) and isinstance(entry.get("values"), dict)]
+    return [values[key] for values in entries if number(values.get(key)) is not None]
+
+
+def check_self_tests(snapshot, monitor_name, previous=None):
+    """Judge the self-tests by their room to a limit. One that was just as close on every earlier visit is built that way, so it isn't news."""
+    everything = snapshot.get("test_results") or []
+    results = [(key, result) for key, result in zip(test_keys(everything), everything) if result.get("value") is not None]
     if not results:
         return []
     named = lambda found: ", ".join(dict.fromkeys(monitor_name(result["monitor"]) for result in found[:6]))
-    failed = [result for result in results if result["state"] == "fail"]
-    close = [result for result in results if result["state"] == "pass" and near_limit(result)]
+    failed = [result for _, result in results if result["state"] == "fail"]
+    close, usual = [], []
+    for key, result in results:
+        if result["state"] == "pass" and near_limit(result):
+            past = past_values(previous, key)
+            (usual if len(past) >= VISITS_TO_TRUST and all(near_limit(result, value) for value in past) else close).append(result)
+    passed = sum(result["state"] == "pass" for _, result in results)
     title = t("Self-test margins")
     if failed:
         found = [finding("margins", title, "bad", t("Outside the maker's limits: {names}. See Detailed self-test results on the Fault codes page."), "status", names=named(failed))]
     elif close:
         found = [finding("margins", title, "warn", t("Still passing, but within a tenth of a limit: {names}. These can be the first to fail."), "status", names=named(close))]
+    elif usual:
+        found = [finding("margins", title, "good", t("All {count} self-tests that have run pass. These have been close to a limit on every visit, so that looks normal for this car: {names}."),
+                         "status", count=passed, names=named(usual))]
+    elif not passed:
+        found = [finding("margins", title, "unknown", t("No detailed self-test has run yet."), "status")]
     else:
-        passed = sum(result["state"] == "pass" for result in results)
         found = [finding("margins", title, "good", t("All {count} self-tests that have run are well inside the maker's limits."), "status", count=passed)]
-    misfires = [result for result in results if 0xA2 <= result["monitor"] <= 0xAD and result["state"] == "pass" and result["value"] > 0]
+    misfires = [result for _, result in results if 0xA2 <= result["monitor"] <= 0xAD and result["state"] == "pass" and result["value"] > 0]
     if misfires:
         found.append(finding("misfires", t("Misfire counts"), "warn", t("The car has counted misfires, though still within its limit: {names}. Spark plugs and coils are the usual suspects."),
                              "engine", names=named(misfires)))
@@ -387,29 +418,67 @@ def check_trend(stats, previous):
     return finding("trend", title, "good", t("Fuel adjustment and idle speed are close to your last {count} visits."), "status", count=comparable)
 
 
-def test_key(result):
-    return f"{result['module']}:{result['monitor']:02X}:{result['test']:02X}"
-
-
 def check_test_trends(snapshot, previous, monitor_name):
     """Compare each self-test value with the same test on earlier visits, to catch one sliding toward its limit."""
-    history = [entry.get("values", {}) for entry in previous.get("test_history", []) if isinstance(entry, dict)]
-    results = [result for result in snapshot.get("test_results") or [] if result.get("state") == "pass" and "module" in result]
+    visits = len([entry for entry in previous.get("test_history", []) if isinstance(entry, dict)])
+    everything = snapshot.get("test_results") or []
+    results = [(key, result) for key, result in zip(test_keys(everything), everything) if result.get("state") == "pass"]
     if not results:
         return None
     title = t("Self-test trends")
-    if len(history) < 3:
+    if visits < VISITS_TO_TRUST:
         return finding("test_trends", title, "unknown", t("Fahis keeps each visit's self-test values, and needs three visits to see which way they're heading."), "status")
     sliding = []
-    for result in results:
-        past = [entry[test_key(result)] for entry in history if number(entry.get(test_key(result))) is not None]
-        now, before = headroom(result), headroom(result, past[0]) if len(past) >= 3 else None
+    for key, result in results:
+        past = past_values(previous, key)
+        now, before = headroom(result), headroom(result, past[0]) if len(past) >= VISITS_TO_TRUST else None
         if now is not None and before is not None and before > 0 and now < 0.5 * before and now < 0.3:
             sliding.append(result)
     if sliding:
         names = ", ".join(dict.fromkeys(monitor_name(result["monitor"]) for result in sliding[:6]))
         return finding("test_trends", title, "warn", t("Still passing, but moving toward a limit over your visits: {names}. Worth watching before it becomes a fault code."), "status", names=names)
-    return finding("test_trends", title, "good", t("Over {count} visits, no self-test is sliding toward its limit."), "status", count=len(history))
+    return finding("test_trends", title, "good", t("Over {count} visits, no self-test is sliding toward its limit."), "status", count=visits)
+
+
+def visit_figures(visit):
+    """The figures of one saved visit that mean the same thing on every visit, as {label: number}."""
+    averages = visit.get("averages") if isinstance(visit.get("averages"), dict) else {}
+    cold = averages.get("cold") if isinstance(averages.get("cold"), dict) else {}
+    distance, fuel, coolant, warm_after = (number(value) for value in (visit.get("distance"), visit.get("fuel_used"), visit.get("top_coolant"), cold.get("warm_after")))
+    use = fuel / distance * 100 if fuel and distance and distance >= TREND_KM else None
+    return {
+        "Highest charging voltage": number(averages.get("volts_high")), "Idle speed": number(averages.get("idle_rpm")),
+        "Fuel adjustment at idle": number(averages.get("trim_idle")), "Fuel adjustment while driving": number(averages.get("trim_driving")),
+        "Highest coolant temp": coolant if coolant is not None and coolant >= WARM_COOLANT else None,
+        "Time to warm up from cold": round(warm_after / 60, 1) if warm_after else None,
+        "Average fuel use (estimate)": round(use, 1) if use and PLAUSIBLE_FUEL_USE[0] <= use <= PLAUSIBLE_FUEL_USE[1] else None,
+    }
+
+
+TREND_UNITS = {t("Highest charging voltage"): "V", t("Idle speed"): "rpm", t("Fuel adjustment at idle"): "%", t("Fuel adjustment while driving"): "%",
+               t("Highest coolant temp"): "°C", t("Time to warm up from cold"): "min", t("Average fuel use (estimate)"): "L/100km"}
+
+
+def visit_trends(record):
+    """How a saved car's figures moved from visit to visit, as [{label, unit, points}]. Only figures seen on two visits or more."""
+    visits = [visit for visit in record.get("sessions", []) if isinstance(visit, dict) and visit.get("started")]
+    figures = [(visit["started"], visit_figures(visit)) for visit in visits]
+    trends = [{"label": label, "unit": unit, "points": [[when, found[label]] for when, found in figures if found[label] is not None]}
+              for label, unit in TREND_UNITS.items()]
+    return [trend for trend in trends if len(trend["points"]) >= 2]
+
+
+def test_margins(record):
+    """The self-tests nearest their limits, with the room each had left on every visit: 100 is far from it, 0 is at it."""
+    history = [entry for entry in record.get("test_history", []) if isinstance(entry, dict) and isinstance(entry.get("values"), dict)]
+    found, results = [], record.get("status", {}).get("test_results", [])
+    for key, result in zip(test_keys(results), results):
+        if result.get("state") not in ("pass", "fail") or headroom(result) is None:
+            continue
+        points = [[entry["time"], round(headroom(result, entry["values"][key]) * 100)] for entry in history if number(entry["values"].get(key)) is not None]
+        if len(points) >= 2:
+            found.append({"monitor": result["monitor"], "test": result["test"], "points": points})
+    return sorted(found, key=lambda item: item["points"][-1][1])[:TESTS_CHARTED]
 
 
 def check_cold_start(stats, previous):
@@ -468,13 +537,68 @@ def check_followup(previous, values=None):
     return found
 
 
-def used_car_check(snapshot, values, model_year=None):
+def check_starts(snapshot, model_year, year_now):
+    """Judge the engine computer's own count of starts against the car's age. Clearing fault codes doesn't reset it."""
+    counters = next(iter((snapshot.get("use_counters") or {}).values()), None)
+    if not counters or not counters["starts"]:
+        return None
+    title, starts = t("Engine starts counted"), counters["starts"]
+    if not model_year or model_year > year_now:
+        return finding("starts", title, "unknown", t("The engine computer has counted {starts} starts. Clearing fault codes doesn't reset this count."), "status", starts=starts)
+    years = max(year_now - model_year, 1)
+    if years >= 2 and starts < 52 * years:
+        return finding("starts", title, "warn", t("The engine computer has counted only {starts} starts, less than one a week since {year}. The car may have been driven little, or this computer may have been replaced, updated or lost its memory. Ask for service records."),
+                       "status", starts=starts, year=model_year)
+    return finding("starts", title, "good", t("The engine computer has counted {starts} starts, about {daily} a day since {year}. Clearing fault codes doesn't reset this count, so it's hard to hide."),
+                   "status", starts=starts, year=model_year, daily=f"{starts / years / 365:.1f}")
+
+
+def check_never_finished(snapshot):
+    """Point out self-tests that had many chances over the car's life and never finished once."""
+    counters = [found for found in (snapshot.get("use_counters") or {}).values() if found["drives"] >= CHANCES_TO_JUDGE]
+    never = [(test["name"], {"bank": test["bank"]}) for found in counters for test in found["tests"] if not test["finished"] and test["chances"] >= CHANCES_TO_JUDGE]
+    if not never:
+        return None
+    return {**finding("never_finished", t("Self-tests that never finish"), "warn", t("These had many chances over the car's life and never finished once: {names}. A part may have been removed, or its test switched off in the software. Ask about it."),
+                      "status"), "names": never}
+
+
+def check_start_counter(snapshot, previous):
+    """Notice a count of starts lower than on the last visit, which only a new, reprogrammed or erased computer gives."""
+    for header, before in (previous.get("use_counters") or {}).items():
+        now_ = (snapshot.get("use_counters") or {}).get(header)
+        if now_ and now_["starts"] < before["starts"] < COUNTER_TOP * 0.95:
+            return finding("start_counter", t("Engine computer started counting again"), "warn", t("Computer {header} had counted {before} engine starts on {date}, and now says {now}. It was replaced or reprogrammed, or it lost its memory when the battery was disconnected."),
+                           "status", header=header, before=before["starts"], now=now_["starts"], date=previous.get("last_reading", "")[:10])
+    return None
+
+
+def computers(snapshot):
+    """Every computer that has answered something on this car."""
+    return {header for label in ("VIN", "Calibration ID", "Module name") for header in snapshot["vehicle"].get(label, {})} | set(snapshot["monitors"])
+
+
+def unread_computers(snapshot):
+    """The computers that didn't answer the request for fault codes, so nothing can be said about their faults."""
+    found, codes = computers(snapshot), snapshot["codes"]
+    return found - set(codes.get("Stored", {})) | found - set(codes.get("Pending", {})) if snapshot["monitors"] else found
+
+
+def light_state(snapshot):
+    """Whether the check engine light is on, or None if the engine computer, which runs it, didn't say."""
+    if any(status.get("mil") for status in snapshot["monitors"].values()):
+        return True
+    engine = computers(snapshot) & {car_address.ENGINE, car_address.ENGINE_LONG}
+    return False if snapshot["monitors"] and engine <= set(snapshot["monitors"]) else None
+
+
+def used_car_check(snapshot, values, model_year=None, year_now=None):
     """Look for signs that matter when judging a car you don't know. It can't see crash damage, mileage or modules that don't answer."""
     found = []
     codes = snapshot["codes"]
     listed = lambda label: sorted({code for module_codes in codes.get(label, {}).values() for code in module_codes})
     stored, pending, permanent = listed("Stored"), listed("Pending"), listed("Permanent")
-    light = any(status.get("mil") for status in snapshot["monitors"].values())
+    light = light_state(snapshot)
 
     distance, warm_ups = values.get(0x31), values.get(0x30)
     title = t("Codes cleared recently?")
@@ -493,21 +617,32 @@ def used_car_check(snapshot, values, model_year=None):
         found.append({**finding("cleared", title, "good", t("No sign of a recent clear: {since} since codes were last cleared."), "status", distance=distance, warm_ups=warm_ups),
                       "since": since})
 
-    waiting = list(dict.fromkeys(name for status in snapshot["monitors"].values() for name, done in status.get("tests", []) if not done))
+    tests = [test for status in snapshot["monitors"].values() for test in status.get("tests", [])]
+    waiting = list(dict.fromkeys(name for name, done in tests if not done))
     title = t("Self-tests finished?")
-    if waiting:
+    if not tests:
+        found.append(finding("unfinished", title, "unknown", t("The car didn't say which self-tests have finished."), "status"))
+    elif waiting:
         found.append({**finding("unfinished", title, "warn", t("Not finished yet: {names}. That happens after codes are cleared or the battery is disconnected, so faults in these systems could still be hidden."), "status"),
                       "names": waiting})
     else:
         found.append(finding("unfinished", title, "good", t("Every emissions self-test has finished, so the car has had time to find faults."), "status"))
 
+    unread = unread_computers(snapshot)
     title = t("Fault codes now")
-    if light or stored:
+    if stored and light is None:
+        found.append(finding("codes", title, "bad", t("Stored codes: {codes}. The engine computer didn't say whether the check engine light is on."), "status", codes=", ".join(stored)))
+    elif light or stored:
         found.append(finding("codes", title, "bad", t("The check engine light is {light} with stored codes: {codes}."), "status", light=t("ON") if light else t("off"), codes=", ".join(stored) or "-"))
     elif permanent:
         found.append(finding("codes", title, "warn", t("No stored codes, but the car keeps permanent ones: {codes}. That means a fault was cleared with a tool and the car hasn't yet confirmed the repair."), "status", codes=", ".join(permanent)))
     elif pending:
         found.append(finding("codes", title, "warn", t("No stored codes, but the car has seen these once and is waiting to confirm them: {codes}."), "status", codes=", ".join(pending)))
+    elif unread or light is None or not codes.get("Stored"):
+        found.append(finding("codes", title, "unknown", t("Some computers didn't answer the request for fault codes, so this can't be judged: {modules}. Connect again and check."), "status",
+                             modules=", ".join(sorted(unread)) or "-"))
+    elif not codes.get("Permanent"):
+        found.append(finding("codes", title, "good", t("No stored or pending codes, and the check engine light is off. The car didn't answer the request for permanent codes."), "status"))
     else:
         found.append(finding("codes", title, "good", t("No stored, pending or permanent codes, and the check engine light is off."), "status"))
 
@@ -518,6 +653,8 @@ def used_car_check(snapshot, values, model_year=None):
     past = sorted({item["code"] for record in snapshot.get("module_records") or [] for item in record.get("codes", []) if item.get("state") == "history"})
     if past:
         found.append(finding("past", t("Past faults"), "warn", t("The computers still remember faults that aren't active now: {codes}. Ask what was repaired."), "status", codes=", ".join(past)))
+    elif any(not record.get("read_codes", True) or not record.get("complete", True) for record in snapshot.get("module_records") or []):
+        found.append(finding("past", t("Past faults"), "unknown", t("A computer didn't share its full list of past faults, so this can't be judged."), "status"))
     elif snapshot.get("module_records"):
         found.append(finding("past", t("Past faults"), "good", t("The computers that answered hold no past fault records."), "status"))
 
@@ -545,16 +682,25 @@ def used_car_check(snapshot, values, model_year=None):
     failed = [result for result in snapshot.get("test_results") or [] if result.get("state") == "fail"]
     if failed:
         found.append(finding("failed_tests", t("Self-test results"), "bad", t("Detailed self-test results outside the maker's limits: {count}. See the Fault codes page."), "status", count=len(failed)))
+    found += [item for item in (check_starts(snapshot, model_year, year_now or model_year or 0), check_never_finished(snapshot)) if item]
     order = {"bad": 0, "warn": 1, "good": 2, "unknown": 3}
     return sorted(found, key=lambda item: order[item["state"]])
+
+
+def recording_findings(stats, values):
+    """The checks that need nothing but readings, for judging a recording made earlier."""
+    found = [check_mixture(stats), check_idle(stats), check_temperature(stats, values), check_front_sensor(stats), check_rear_sensor(stats),
+             check_charging(stats), check_pressure_sensor(stats)]
+    order = {"bad": 0, "warn": 1, "good": 2, "unknown": 3}
+    return sorted((item for item in found if item), key=lambda item: order[item["state"]])
 
 
 def findings(stats, values, snapshot, previous, monitor_name):
     """Every check that applies to this car, with the ones needing attention first."""
     found = [check_fuel_cap(stats, values, snapshot, previous), check_pending(snapshot), *check_followup(previous, values), check_mixture(stats),
              check_idle(stats), check_temperature(stats, values), check_cold_start(stats, previous), check_front_sensor(stats),
-             check_rear_sensor(stats), check_charging(stats), check_pressure_sensor(stats), *check_self_tests(snapshot, monitor_name),
-             check_test_trends(snapshot, previous, monitor_name), check_trend(stats, previous)]
+             check_rear_sensor(stats), check_charging(stats), check_pressure_sensor(stats), *check_self_tests(snapshot, monitor_name, previous),
+             check_test_trends(snapshot, previous, monitor_name), check_start_counter(snapshot, previous), check_trend(stats, previous)]
     order = {"bad": 0, "warn": 1, "good": 2, "unknown": 3}
     return sorted((item for item in found if item), key=lambda item: order[item["state"]])
 

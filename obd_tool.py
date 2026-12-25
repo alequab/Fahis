@@ -1,4 +1,4 @@
-"""Read fault codes and live data from a car through a Bluetooth LE ELM327 adapter.
+"""Read fault codes and live data from a car through an ELM327 adapter, over Bluetooth LE or Wi-Fi.
 
 Only the `clear` command changes anything in the car, and it asks first.
 """
@@ -6,6 +6,8 @@ import argparse
 import asyncio
 import contextlib
 import csv
+import ctypes
+import ipaddress
 import json
 import os
 import re
@@ -17,27 +19,31 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bridge
+import car_address
 import car_analysis
 import car_copy
 import car_explorer
 import car_modules
+import car_recordings
+import car_selftests
 import car_systems
 import garage
 import i18n
+import settings
 from demo import DemoTransport
 from dtc_codes import (car_make, dtc_details, dtc_name, lookup_dtc, make_from_vin, oem_meaning, oem_meanings, repair_plans,
-                       set_car_make)
+                       search_codes, set_car_make)
 from i18n import t
 from paths import DATA_HOME
 
-ADAPTER_NAME_HINTS = ("OBD", "ELM")
-SERVICE_PREFIX = "0000fff0"
+ADAPTER_NAME_HINTS = ("OBD", "ELM", "VLINK", "VEEPEAK", "VIECAR")
+SERIAL_SERVICES = ("0000fff0", "000018f0", "0000ffe0", "e7810a71")
 LOG_DIR = DATA_HOME / "logs"
 REPORT_DIR = DATA_HOME / "reports"
 
-SUPPORTED_PROTOCOLS = {"6": "ISO 15765-4 CAN 11-bit 500 kbps", "8": "ISO 15765-4 CAN 11-bit 250 kbps"}
-
-CAN_LINE = re.compile(r"^[0-9A-F]{3}( [0-9A-F]{2})+$")
+SUPPORTED_PROTOCOLS = {"6": "ISO 15765-4 CAN 11-bit 500 kbps", "7": "ISO 15765-4 CAN 29-bit 500 kbps",
+                       "8": "ISO 15765-4 CAN 11-bit 250 kbps", "9": "ISO 15765-4 CAN 29-bit 250 kbps"}
+OTHER_PROTOCOLS = {"1": "SAE J1850 PWM", "2": "SAE J1850 VPW", "3": "ISO 9141-2", "4": "ISO 14230-4 KWP", "5": "ISO 14230-4 KWP", "A": "SAE J1939 CAN"}
 
 FUEL_STATUS = {0: "Not active", 1: "Open loop (cold)", 2: "Closed loop", 4: "Open loop (load)",
                8: "Open loop (fault)", 16: "Closed loop (fault)"}
@@ -164,6 +170,7 @@ FAST_STALE_SECONDS = 5
 SLOW_STALE_SECONDS = 30
 INDEX_PIDS = set(range(0x00, 0x100, 0x20))
 THIS_DRIVE_PID = 0x41
+FREEZE_CODE_PID, INTAKE_PRESSURE, SCALES_PID = 0x02, 0x0B, 0x4F
 REFRESH_SECONDS = 60
 CHARGING_ALERT_SECONDS = 60
 DRIVE_SAVE_SECONDS = 30
@@ -171,6 +178,9 @@ CHARGING_RESTING_ALERT_SECONDS = 600
 CHARGING_DISCHARGING_VOLTS = 12.2
 CHARGING_LOW_VOLTS = 12.8
 CHARGING_HIGH_VOLTS = 15.5
+AUTO_STOP_SECONDS = 180
+CLEAR_WAIT_SECONDS = 4
+KEEP_AWAKE, ALLOW_SLEEP = 0x80000001, 0x80000000
 
 COMMON_MONITORS = ["Misfire", "Fuel system", "Components"]
 SPARK_MONITORS = ["Catalyst", "Heated catalyst", "Evaporative system", "Secondary air",
@@ -198,10 +208,9 @@ def parse_can(lines):
     """Rebuild each module's reply from CAN lines, joining multi-frame messages."""
     frames = {}
     for line in lines:
-        line = line.strip().upper()
-        if CAN_LINE.match(line):
-            header, *data = line.split()
-            frames.setdefault(header, []).append(bytes(int(b, 16) for b in data))
+        found = car_address.read_line(line.strip().upper())
+        if found:
+            frames.setdefault(found[0], []).append(found[1])
 
     replies = {}
     for header in sorted(frames):
@@ -288,13 +297,18 @@ def split_group(payload, sizes, wanted):
     return found
 
 
-def format_value(value):
-    return f"{value:.1f}" if isinstance(value, float) else str(value)
+DECIMALS = {0x44: 3, **{pid: 3 for start in (0x24, 0x34) for pid in range(start, start + 8)}, **{pid: 2 for pid in range(0x14, 0x1C)}}
+
+
+def format_value(value, pid=None):
+    """Write a reading with one decimal, or more for the few whose meaning is in the smaller digits."""
+    return f"{value:.{DECIMALS.get(pid, 1)}f}" if isinstance(value, float) else str(value)
 
 
 def decode_text(payload):
-    """Decode a mode 09 reply: response byte, PID byte, item count, then ASCII."""
-    return "".join(chr(b) for b in payload[3:] if 32 < b < 127)
+    """Decode a mode 09 reply: response byte, PID byte, item count, then ASCII. Calibration IDs come in sixteens."""
+    texts = [payload[3:]] if payload[1] != 0x04 else [payload[at:at + 16] for at in range(3, len(payload), 16)]
+    return ", ".join(text for text in ("".join(chr(b) for b in part if 32 < b < 127) for part in texts) if text)
 
 
 def bits_to_pids(data, base):
@@ -302,39 +316,115 @@ def bits_to_pids(data, base):
     return {base + i + 1 for i in range(32) if bits & (1 << (31 - i))}
 
 
-class BleTransport:
-    """Sends a text command over BLE and collects the reply up to the '>' prompt."""
+LATE_REPLY_SECONDS, NAME_SECONDS, NAME_TRIES = 1, 1.5, 2
+ANY_REPLY, NAME_REPLY = rb">", rb"ELM[^>]*>"
 
-    def __init__(self, client, write_char, notify_char):
-        self.client = client
-        self.write_char = write_char
-        self.notify_char = notify_char
-        self.with_response = "write-without-response" not in write_char.properties
+
+class TextTransport:
+    """Sends a text command to the adapter and collects the reply up to the '>' prompt."""
+
+    def __init__(self):
         self.buffer = bytearray()
         self.prompt = asyncio.Event()
+        self.owed = None
 
     def on_data(self, _, data):
         self.buffer.extend(data)
         if b">" in data:
             self.prompt.set()
 
+    async def write(self, data):
+        raise NotImplementedError
+
+    async def until(self, ending, wait):
+        """Wait until the adapter has sent something with this ending. Returns whether it did in time."""
+        clock = asyncio.get_running_loop().time
+        latest = clock() + wait
+        while not re.search(ending, self.buffer):
+            self.prompt.clear()
+            try:
+                await asyncio.wait_for(self.prompt.wait(), max(latest - clock(), 0))
+            except asyncio.TimeoutError:
+                return False
+        return True
+
+    async def settle(self):
+        """Get back in step after a reply that didn't come in time. Returns whether the adapter answers again.
+
+        That reply would be taken for the next command's, and so would every one after it. So it gets a moment to arrive.
+        If it doesn't, the adapter is asked for its name, and everything before the name is thrown away.
+        """
+        in_step = await self.until(self.owed, LATE_REPLY_SECONDS)
+        for _ in range(NAME_TRIES):
+            if not in_step:
+                self.owed = NAME_REPLY
+                await self.write(b"ATI\r")
+                in_step = await self.until(NAME_REPLY, NAME_SECONDS)
+        if in_step:
+            self.owed = None
+        return in_step
+
     async def send(self, command, wait=5):
         """Return the reply lines, or None if the prompt never came."""
-        self.buffer.clear()
-        self.prompt.clear()
-        await self.client.write_gatt_char(self.write_char, (command + "\r").encode(), response=self.with_response)
-        try:
-            await asyncio.wait_for(self.prompt.wait(), wait)
-        except asyncio.TimeoutError:
+        if self.owed and not await self.settle():
             return None
-        text = self.buffer.decode("ascii", "replace").replace(">", "").replace("\x00", "")
-        return [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
+        self.buffer.clear()
+        await self.write((command + "\r").encode())
+        if not await self.until(ANY_REPLY, wait):
+            self.owed = ANY_REPLY
+            return None
+        replies = [reply for reply in self.buffer.decode("ascii", "replace").replace("\x00", "").split(">") if reply.strip()]
+        return [line.strip() for line in re.split(r"[\r\n]+", replies[-1]) if line.strip()] if replies else []
+
+
+class BleTransport(TextTransport):
+    """An adapter on Bluetooth LE, through one characteristic to write to and one that notifies."""
+
+    def __init__(self, client, write_char, notify_char):
+        super().__init__()
+        self.client = client
+        self.write_char = write_char
+        self.notify_char = notify_char
+        self.with_response = "write-without-response" not in write_char.properties
+
+    async def write(self, data):
+        await self.client.write_gatt_char(self.write_char, data, response=self.with_response)
+
+
+class WifiTransport(TextTransport):
+    """An adapter that makes its own Wi-Fi network, through a plain TCP connection."""
+
+    def __init__(self, reader, writer):
+        super().__init__()
+        self.reader, self.writer = reader, writer
+        self.listening = asyncio.create_task(self.listen())
+
+    async def listen(self):
+        with contextlib.suppress(OSError):
+            while data := await self.reader.read(4096):
+                self.on_data(None, data)
+
+    async def write(self, data):
+        if self.listening.done():
+            raise OBDError(ADAPTER_SILENT)
+        try:
+            self.writer.write(data)
+            await self.writer.drain()
+        except OSError:
+            raise OBDError(ADAPTER_SILENT) from None
+
+    async def close(self):
+        self.listening.cancel()
+        self.writer.close()
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
+            await asyncio.wait_for(self.writer.wait_closed(), 2)
 
 
 ADAPTER_SILENT = "The adapter stopped answering. Connecting again. If this repeats, unplug the adapter and plug it back in."
 ADAPTER_SILENT_LIMIT = 3
 ACTIVITY_KEPT = 400
 IDENTITY_COMMANDS = ("0902", "0904", "0906", "22F190", "22F18C")
+IDENTITY_REPLY = re.compile(r"(?:18 DA F1 )?\S+ (?:0\S|1\S \S\S) (?:49 0[246]|62 F1 (?:90|8C))")
 TROUBLE_REPLY = re.compile(r"NO DATA|ERROR|UNABLE|STOPPED|BUFFER FULL|BUS BUSY|LV RESET|LP ALERT|ERR\d\d|^\?$")
 BUS_PROBLEM_REPLY = re.compile(r"BUS BUSY|BUS ERROR|CAN ERROR|DATA ERROR|FB ERROR|RX ERROR|ERR\d\d|LP ALERT|UNABLE TO CONNECT")
 ADAPTER_RESET_REPLY = "LV RESET"
@@ -357,15 +447,15 @@ class Activity:
         self.next += 1
 
     def event(self, text, tone="", **values):
-        self.add(kind="event", text=text, values=values, tone=tone)
+        self.add(kind="event", text=text, values={name: str(value) for name, value in values.items()}, tone=tone)
 
     def command(self, command, reply, milliseconds):
         self.sent += 1
         trouble = reply is not None and any(TROUBLE_REPLY.search(line) for line in reply)
         self.lost += reply is None
         self.no_data += trouble
-        shown = [] if reply is None or command in IDENTITY_COMMANDS else reply
-        self.add(kind="command", command=command, reply=shown, ms=milliseconds, hidden=reply is not None and command in IDENTITY_COMMANDS,
+        hidden = reply is not None and (command in IDENTITY_COMMANDS or any(IDENTITY_REPLY.match(line) for line in reply))
+        self.add(kind="command", command=command, reply=[] if hidden or reply is None else reply, ms=milliseconds, hidden=hidden,
                  state="lost" if reply is None else "trouble" if trouble else "ok")
 
     def view(self, after, lang=None):
@@ -382,7 +472,7 @@ class Activity:
         answered = [e["ms"] for e in commands if e["state"] != "lost"]
         lost = sum(e["state"] == "lost" for e in commands)
         trouble = sum(e["state"] == "trouble" for e in commands)
-        modules = sorted({line[:3] for e in commands for line in e["reply"] if CAN_LINE.match(line)})
+        modules = sorted({found[0] for e in commands for line in e["reply"] if (found := car_address.read_line(line))})
         average = round(sum(answered) / len(answered)) if answered else None
         findings = []
         if lost:
@@ -403,6 +493,10 @@ class Activity:
             {"label": t("Modules answering", lang), "text": ", ".join(modules) or "-", "tone": ""}]}
 
 
+class CommandStopped(Exception):
+    """Ends a command at its next request, once the driver has pressed Stop. The clean-up after it can still send."""
+
+
 class MeasuredTransport:
     """Passes commands to the adapter while recording how it responds."""
 
@@ -415,8 +509,12 @@ class MeasuredTransport:
         self.last_reply = None
         self.recorder = car_copy.CarRecorder()
         self.last_problem = None
+        self.stop_asked = False
 
     async def send(self, command, wait=5):
+        if self.stop_asked:
+            self.stop_asked = False
+            raise CommandStopped
         started = time.monotonic()
         self.sent += 1
         reply = await self.transport.send(command, wait)
@@ -441,7 +539,10 @@ class MeasuredTransport:
         return reply
 
 
+READING_CAR = "Connected. Reading everything from the car, this takes about 20 seconds ..."
+READING_COPY = "Reading the saved copy, this takes a few seconds ..."
 CAR_SILENT = "The car did not answer. Check the ignition is ON and the adapter is seated."
+OTHER_PROTOCOL = "This car answers over {name}, which Fahis can't read yet. It reads cars that use CAN."
 PID_RANGE_ATTEMPTS = 4
 MODULE_BUSY_ATTEMPTS = 3
 RESPONSE_PENDING = 0x78
@@ -452,10 +553,13 @@ class ELM:
     def __init__(self, transport):
         self.transport = MeasuredTransport(transport)
         self.version = self.protocol = ""
+        self.long_addresses = False
+        self.pressure_step = 1
         self.description = None
         self.device_name = self.device_address = None
         self.vehicle = None
         self.demo = False
+        self.forgotten = False
         self.can_group = None
         self.group_misses = 0
         self.group_size = MAX_PIDS_PER_REQUEST
@@ -472,6 +576,10 @@ class ELM:
         self.last_scan = self.identity_items = None
         self.explorer = None
         self.calibration = {}
+
+    def is_saved(self):
+        """Whether this connection belongs in the car's record: not for the demo or a copy, nor once the driver has deleted the car."""
+        return not self.demo and not self.forgotten
 
     def parsed(self, lines):
         """Rebuild replies from CAN lines, keeping track of modules that say they need more time."""
@@ -507,21 +615,21 @@ class ELM:
             self.description = description[0]
 
         self.transport.last_problem = None
-        if not await self.request(0x01, 0x00, wait=25):
-            if self.transport.last_problem:
-                raise OBDError(BUS_PROBLEM, problem=self.transport.last_problem)
+        answered = await self.request(0x01, 0x00, wait=25)
+        if not answered and self.transport.last_problem:
+            raise OBDError(BUS_PROBLEM, problem=self.transport.last_problem)
+        number = "".join(await self.transport.send("ATDPN", 2) or []).removeprefix("A")
+        if number in OTHER_PROTOCOLS:
+            raise OBDError(OTHER_PROTOCOL, name=OTHER_PROTOCOLS[number])
+        if not answered:
             raise OBDError(CAR_SILENT)
-
-        number = "".join(await self.transport.send("ATDPN", 2) or []).lstrip("A")
-        if number in ("", "0"):
-            self.protocol = "ISO 15765-4 CAN 11-bit"
-            return
-        if number not in SUPPORTED_PROTOCOLS:
-            raise OBDError("This tool handles 11-bit CAN only; the car uses protocol '{number}'.", number=number)
-        self.protocol = SUPPORTED_PROTOCOLS[number]
+        self.long_addresses = all(car_address.is_long(header) for header in answered)
+        self.protocol = SUPPORTED_PROTOCOLS.get(number, f"ISO 15765-4 CAN {'29' if self.long_addresses else '11'}-bit")
 
     async def request(self, mode, pid=None, wait=5, frame=None):
-        """Return {module header: payload}, retrying once if a reply is lost or stale."""
+        """Return {module header: payload}, retrying once if a reply is lost or stale. It asks every computer."""
+        if self.addressed:
+            await self.restore_addressing()
         command = f"{mode:02X}" + ("" if pid is None else f"{pid:02X}") + ("" if frame is None else f"{frame:02X}")
         expected = bytes([mode + 0x40] + ([] if pid is None else [pid]))
         best = {}
@@ -542,10 +650,10 @@ class ELM:
 
         Keeps asking, up to a limit, until every module this car is known to have has answered.
         """
-        known = set((self.vehicle or {}).get("Module name", {}))
+        known = set(known_modules(self.vehicle))
         replies = {}
         for attempt in range(max_attempts):
-            replies.update(await self.request(mode, pid))
+            replies.update({header: reply for header, reply in (await self.request(mode, pid)).items() if reply.complete})
             if attempt + 1 >= attempts and known <= set(replies):
                 break
             missing = known - set(replies)
@@ -562,7 +670,7 @@ class ELM:
         if request[:2] not in car_modules.READ_ONLY_SERVICES:
             raise OBDError("Refusing to send '{request}': only read requests are allowed.", request=request)
         if not (keep_address and self.addressed == (hdr, rax)):
-            for command in (f"ATSH{hdr}", f"ATCRA{rax}"):
+            for command in (car_address.header_command(hdr), f"ATCRA{rax}"):
                 await self.transport.send(command, 2)
         self.addressed = (hdr, rax)
         if fc:
@@ -581,12 +689,14 @@ class ELM:
             await self.transport.send("ATFCSM0", 2)
         if not reply or (reply[0] != service + 0x40 and reply[:2] != bytes([0x7F, service])):
             return None
-        return reply
+        repeated = bytes.fromhex(request[2:])[:car_modules.REPEATED_BYTES.get(request[:2], 0)]
+        return None if reply[0] != 0x7F and reply[1:1 + len(repeated)] != repeated else reply
 
     async def restore_addressing(self):
         """Go back to asking all modules, so standard requests work again."""
         self.addressed = None
-        for command in ("ATCRA", "ATFCSM0", "ATSH7DF"):
+        everyone = car_address.ASK_EVERYONE_LONG if self.long_addresses else car_address.ASK_EVERYONE
+        for command in ("ATCRA", "ATFCSM0", f"ATSH{everyone}"):
             await self.transport.send(command, 2)
 
     async def voltage(self):
@@ -599,7 +709,7 @@ class ELM:
         base = 0x00
         while base <= 0xE0:
             for _ in range(PID_RANGE_ATTEMPTS):
-                replies = await self.request(0x01, base)
+                replies = await self.request(0x01, base) if base else await self.request_all(0x01, base, attempts=1)
                 if replies:
                     break
             if not replies:
@@ -649,13 +759,23 @@ class ELM:
         self.source_misses[pid] = 0
         return answers[self.sources[pid]]
 
+    def decode(self, pid, data):
+        """Turn a live value's bytes into its reading. Some turbo cars stretch the intake pressure's scale."""
+        value = LIVE_PIDS[pid][2](data)
+        return value * self.pressure_step if pid == INTAKE_PRESSURE and self.pressure_step != 1 else value
+
+    async def read_scales(self):
+        for payload in (await self.request(0x01, SCALES_PID)).values():
+            if len(payload) >= 6 and payload[5]:
+                self.pressure_step = payload[5] * 10 / 255
+
     async def read_pid(self, pid):
         """Read a live value from its usual module, or None."""
         replies = await self.counted_request(pid)
         answers = {}
         for header, payload in replies.items():
             try:
-                answers[header] = LIVE_PIDS[pid][2](payload[2:])
+                answers[header] = self.decode(pid, payload[2:])
             except IndexError:
                 continue
             self.sizes.setdefault(pid, len(payload) - 2)
@@ -669,7 +789,7 @@ class ELM:
         for header, payload in sorted(self.parsed(lines).items()):
             for pid, data in split_group(payload, self.sizes, wanted).items():
                 try:
-                    answers.setdefault(pid, {})[header] = LIVE_PIDS[pid][2](data)
+                    answers.setdefault(pid, {})[header] = self.decode(pid, data)
                 except IndexError:
                     continue
         found = {pid: self.from_usual_module(pid, modules) for pid, modules in answers.items()}
@@ -747,13 +867,14 @@ async def read_codes(elm):
 
 
 def known_modules(vehicle):
-    return sorted((vehicle or {}).get("Module name", {}))
+    """Every computer that has identified itself. Some cars don't report names, but still say who sent the VIN."""
+    return sorted({header for label in ("VIN", "Calibration ID", "Module name") for header in (vehicle or {}).get(label, {})})
 
 
 async def read_module_records(elm, vehicle=None):
     """Read the fault records kept inside each known module, which can include faults no longer active."""
-    ids = [int(header, 16) - 8 for header in known_modules(vehicle or elm.vehicle) if re.fullmatch(r"7E[89A-F]", header)]
-    records = await car_modules.scan_modules(elm, ids=ids) if ids else []
+    addresses = [car_address.request_address(header) for header in known_modules(vehicle or elm.vehicle) if car_address.is_standard(header)]
+    records = await car_modules.scan_modules(elm, addresses) if addresses else []
     await car_modules.read_fault_order(elm, records)
     return records
 
@@ -786,6 +907,8 @@ TEST_UNITS = {
 O2_TEST_NAMES = {0x01: "Rich to lean threshold", 0x02: "Lean to rich threshold", 0x03: "Low voltage for switch time", 0x04: "High voltage for switch time",
                  0x05: "Rich to lean switch time", 0x06: "Lean to rich switch time", 0x07: "Lowest sensor voltage", 0x08: "Highest sensor voltage",
                  0x09: "Time between switches", 0x0A: "Sensor period"}
+MISFIRE_TEST_NAMES = {0x0B: "Average misfires over the last 10 drives", 0x0C: "Misfires on this drive or the last"}
+SIGNED_ENDS, UNSIGNED_ENDS = (b"\x80\x00", b"\x7f\xff"), (b"\x00\x00", b"\xff\xff")
 TEST_RESULT_BYTES = 9
 MAX_MONITORS = 40
 
@@ -837,9 +960,10 @@ def decode_test_results(header, payload):
             state = "not_run"
         else:
             state = "pass" if low <= value <= high else "fail"
-        results.append({"module": header, "monitor": monitor, "test": test, "value": value, "low": low, "high": high,
-                        "unit": TEST_UNITS.get(unit_id, (False, 1, ""))[2], "state": state,
-                        "open_low": not any(data[2:4]), "open_high": data[4:6] == b"\xff\xff"})
+        signed, _, unit = TEST_UNITS.get(unit_id, (False, 1, ""))[:3]
+        lowest, highest = SIGNED_ENDS if signed else UNSIGNED_ENDS
+        results.append({"module": header, "monitor": monitor, "test": test, "value": value, "low": low, "high": high, "unit": unit, "state": state,
+                        "open_low": data[2:4] == lowest, "open_high": data[4:6] == highest})
     return results
 
 
@@ -847,7 +971,7 @@ async def read_test_results(elm):
     """Read the car's detailed self-test results, if it offers them."""
     supported, base = set(), 0x00
     while base <= 0xE0:
-        replies = await elm.request(0x06, base)
+        replies = await elm.request(0x06, base) or await elm.request(0x06, base)
         if not replies:
             break
         for payload in replies.values():
@@ -862,6 +986,45 @@ async def read_test_results(elm):
     return results
 
 
+USE_COUNTERS = {
+    0x08: (("Catalyst, bank {bank}", 1), ("Catalyst, bank {bank}", 2), ("Front oxygen sensor, bank {bank}", 1), ("Front oxygen sensor, bank {bank}", 2),
+           ("EGR or VVT", 0), ("Secondary air", 0), ("Evaporative system", 0), ("Rear oxygen sensor, bank {bank}", 1), ("Rear oxygen sensor, bank {bank}", 2)),
+    0x0B: (("NMHC catalyst", 0), ("NOx aftertreatment", 0), ("NOx adsorber", 0), ("Particulate filter", 0), ("Exhaust gas sensor", 0), ("EGR or VVT", 0),
+           ("Boost pressure", 0), ("Fuel system", 0)),
+}
+
+
+def decode_use_counters(payload, item):
+    """Decode the counters a service 09 reply holds, or None if it's cut off.
+
+    They are 16-bit numbers: drives in the standard conditions, engine starts, then for each self-test how often it
+    finished and how often it had the chance. A pair of zeros is a test this car doesn't have.
+    """
+    count = payload[2] if len(payload) > 2 else 0
+    if count < 2 or len(payload) < 3 + 2 * count or not getattr(payload, "complete", True):
+        return None
+    numbers = [word(payload[at:at + 2]) for at in range(3, 3 + 2 * count, 2)]
+    tests = [{"name": name, "bank": bank, "finished": finished, "chances": chances}
+             for (name, bank), finished, chances in zip(USE_COUNTERS[item], numbers[2::2], numbers[3::2]) if finished or chances]
+    return {"drives": numbers[0], "starts": numbers[1], "tests": tests}
+
+
+async def read_use_counters(elm):
+    """Read what each computer has counted over its life. Clearing fault codes doesn't reset these."""
+    for item in USE_COUNTERS:
+        found = {header: decode_use_counters(payload, item) for header, payload in (await elm.request(0x09, item)).items()}
+        found = {header: counters for header, counters in found.items() if counters}
+        if found:
+            return found
+    return {}
+
+
+def page_use_counters(counters, lang=None):
+    return [{"module": header, "starts": found["starts"], "drives": found["drives"],
+             "tests": [{"name": t(test["name"], lang, bank=test["bank"]), "finished": test["finished"], "chances": test["chances"]} for test in found["tests"]]}
+            for header, found in (counters or {}).items()]
+
+
 def test_number(value):
     return "-" if value is None else f"{value:.3f}".rstrip("0").rstrip(".")
 
@@ -872,11 +1035,31 @@ def page_test_results(results, lang=None):
     for result in results or []:
         group = groups.setdefault(result["monitor"], {"monitor": f"{result['monitor']:02X}", "name": monitor_name(result["monitor"], lang), "tests": []})
         unit = t(result["unit"], lang) if result["unit"] else ""
-        known_name = O2_TEST_NAMES.get(result["test"]) if 0x01 <= result["monitor"] <= 0x10 else None
-        group["tests"].append({"module": result["module"], "test": t(known_name, lang) if known_name else t("Test {number}", lang, number=f"{result['test']:02X}"),
+        group["tests"].append({"module": result["module"], "test": test_label(result["monitor"], result["test"], lang),
                                "value": f"{test_number(result['value'])} {unit}".strip(),
-                               "limits": f"{test_number(result['low'])} - {test_number(result['high'])}", "state": result["state"]})
+                               "limits": test_limits(result), "state": result["state"]})
     return sorted(groups.values(), key=lambda g: (not any(test["state"] == "fail" for test in g["tests"]), g["monitor"]))
+
+
+def test_label(monitor, test, lang=None):
+    known_name = O2_TEST_NAMES.get(test) if 0x01 <= monitor <= 0x10 else MISFIRE_TEST_NAMES.get(test) if 0xA1 <= monitor <= 0xAD else None
+    return t(known_name, lang) if known_name else t("Test {number}", lang, number=f"{test:02X}")
+
+
+def test_limits(result):
+    """The limits as symbols, leaving out an end that isn't really a limit."""
+    low, high = test_number(result["low"]), test_number(result["high"])
+    if result.get("open_low") and result.get("open_high"):
+        return "-"
+    return f"≤ {high}" if result.get("open_low") else f"≥ {low}" if result.get("open_high") else f"{low} … {high}"
+
+
+def page_trends(record, lang=None):
+    """How a saved car's figures and tightest self-tests moved from visit to visit."""
+    trends = [{"name": t(trend["label"], lang), "unit": t(trend["unit"], lang), "points": trend["points"]} for trend in car_analysis.visit_trends(record)]
+    margins = [{"name": f"{monitor_name(item['monitor'], lang)}{t(', ', lang)}{test_label(item['monitor'], item['test'], lang)}", "unit": "%", "points": item["points"]}
+               for item in car_analysis.test_margins(record)]
+    return {"figures": trends, "margins": margins}
 
 
 def page_module_records(records, lang=None):
@@ -910,13 +1093,13 @@ def print_codes(codes, known=()):
 async def run_codes(elm, _):
     codes = await read_codes(elm)
     print_codes(codes, known_modules(elm.vehicle))
-    garage.remember(elm.vehicle, "codes", {"codes": codes})
+    remember_result(elm, "codes", {"codes": codes})
     print("\n" + t("This covers engine and emissions codes; ABS, airbag and body faults usually need other tools."))
 
 
 async def read_freeze_frame(elm):
     """Return what the car saved when a stored code was set, or None if nothing was saved."""
-    replies = await elm.request(0x02, 0x02, frame=0)
+    replies = await elm.request(0x02, 0x02, frame=0) or await elm.request(0x02, 0x02, frame=0)
     module, code = next(((h, c) for h, p in replies.items() for c in decode_dtcs(bytes(2) + p[3:5])), (None, None))
     if code is None:
         return None
@@ -934,12 +1117,12 @@ async def read_freeze_frame(elm):
         payload = (await elm.request(0x02, pid, frame=0)).get(module)
         if not payload:
             continue
-        name, unit, formula = LIVE_PIDS[pid]
+        name, unit, _ = LIVE_PIDS[pid]
         try:
-            value = formula(payload[3:])
+            value = elm.decode(pid, payload[3:])
         except IndexError:
             continue
-        values.append({"name": name, "unit": "" if value == "Not reported" else unit, "text": format_value(value)})
+        values.append({"name": name, "unit": "" if value == "Not reported" else unit, "text": format_value(value, pid)})
     return {"code": code, "values": values}
 
 
@@ -951,10 +1134,11 @@ async def read_identity(elm):
         vehicle[label] = {h: decode_text(p) for h, p in replies.items()}
     vehicle["Calibration check"] = elm.calibration
     if not vehicle["VIN"]:
-        reply = await elm.module_request("7E0", "7E8", "22F190")
+        engine = car_address.ENGINE_LONG if elm.long_addresses else car_address.ENGINE
+        reply = await elm.module_request(car_address.request_address(engine), engine, "22F190")
         await elm.restore_addressing()
         if reply and reply.startswith(bytes.fromhex("62F190")) and reply.complete:
-            vehicle["VIN"] = {"7E8": "".join(chr(b) for b in reply[3:] if 32 < b < 127)}
+            vehicle["VIN"] = {engine: "".join(chr(b) for b in reply[3:] if 32 < b < 127)}
     set_car_make(make_from_vin(next(iter(vehicle["VIN"].values()), None)))
     return vehicle
 
@@ -991,9 +1175,11 @@ async def read_snapshot(elm):
     if not supported:
         raise OBDError(CAR_SILENT)
 
+    if SCALES_PID in supported:
+        await elm.read_scales()
     values, raw, more = {}, {}, []
     this_drive = None
-    for pid in sorted(supported - INDEX_PIDS - {0x01}):
+    for pid in sorted(supported - INDEX_PIDS - {0x01, FREEZE_CODE_PID}):
         if pid in LIVE_PIDS:
             values[pid] = await elm.read_pid(pid)
         elif pid == THIS_DRIVE_PID:
@@ -1009,7 +1195,8 @@ async def read_snapshot(elm):
     snapshot = {
         "module_records": await read_module_records(elm, vehicle),
         "test_results": await read_test_results(elm),
-        "ecu_details": await car_modules.read_ecu_details(elm, [h for h in known_modules(vehicle) if re.fullmatch(r"7E[89A-F]", h)]),
+        "use_counters": await read_use_counters(elm),
+        "ecu_details": await car_modules.read_ecu_details(elm, [h for h in known_modules(vehicle) if car_address.is_standard(h)]),
         "this_drive": this_drive,
         "more": more,
         "adapter": elm.version,
@@ -1028,8 +1215,8 @@ async def read_snapshot(elm):
     return snapshot
 
 
-def shown_value(value):
-    return "-" if value is None else t(format_value(value))
+def shown_value(value, pid=None):
+    return "-" if value is None else t(format_value(value, pid))
 
 
 def format_report(snapshot):
@@ -1057,10 +1244,13 @@ def format_report(snapshot):
     lines += ["", t("ALL VALUES")]
     for pid, value in snapshot["values"].items():
         name, unit, _ = LIVE_PIDS[pid]
-        lines.append(f"  {pid:02X}  {t(name):24} {shown_value(value):>20} {'' if value == 'Not reported' else t(unit)}".rstrip())
+        lines.append(f"  {pid:02X}  {t(name):24} {shown_value(value, pid):>20} {'' if value == 'Not reported' else t(unit)}".rstrip())
     if snapshot["this_drive"]:
         lines += ["", t("SELF-TESTS THIS DRIVE")]
         lines += [f"  {t(name):22} {t('finished') if done else t('NOT finished')}" for name, done in snapshot["this_drive"]]
+    for found in page_use_counters(snapshot.get("use_counters")):
+        lines += ["", t("COUNTED OVER THE CAR'S LIFE, module {header}", header=found["module"]), f"  {t('Engine starts counted')}: {found['starts']}"]
+        lines += [f"  {test['name']}: {t('finished {finished} times, chances {chances}', finished=test['finished'], chances=test['chances'])}" for test in found["tests"]]
     if snapshot["more"]:
         lines += ["", t("MORE STANDARD VALUES (from community definitions, read once)")]
         lines += [f"  {item['name']:60} {item['text']:>16}" for item in snapshot["more"]]
@@ -1083,17 +1273,37 @@ def earlier_visits(record):
         fuel.append(float(match.group()))
     return {"sessions": sessions, "fuel": [level for level in fuel if number(level) is not None],
             "followup": garage.fault_followup(record), "test_history": record.get("test_history", []),
-            "ecu_history": record.get("ecu_history", []), "scan": record.get("modules"), "explorer": record.get("explorer")}
+            "ecu_history": record.get("ecu_history", []), "scan": record.get("modules"), "explorer": record.get("explorer"),
+            "use_counters": record.get("status", {}).get("use_counters") or {}, "last_reading": record.get("status", {}).get("time", "")}
+
+
+def counted(value):
+    """A counter's number. One that has reached its end is shown as "255+", which still means at least that many."""
+    return int(value[:-1]) if isinstance(value, str) and re.fullmatch(r"\d+\+", value) else number(value)
+
+
+def remember_result(elm, section, data):
+    """Save a command's result to the car's record, unless it came from the demo or a car copy."""
+    if elm.is_saved():
+        garage.remember(elm.vehicle, section, data)
 
 
 def remember_snapshot(elm, snapshot):
-    """Save the latest full reading to this car's record on this laptop."""
-    if elm.demo:
+    """Save the latest full reading to this car's record on this laptop. A file problem is reported, and nothing else stops."""
+    if not elm.is_saved():
         return
+    try:
+        garage.remember(elm.vehicle or snapshot["vehicle"], "status", status_record(snapshot))
+    except OSError as error:
+        print(t("Could not save this car's info: {error}", error=error), flush=True)
+
+
+def status_record(snapshot):
     codes = snapshot["codes"]
     active = sorted({c for label in ("Stored", "Pending") for found in codes[label].values() for c in found})
-    garage.remember(elm.vehicle or snapshot["vehicle"], "status", {
-        "light": any(status["mil"] for status in snapshot["monitors"].values()),
+    return {
+        "light": car_analysis.light_state(snapshot),
+        "unread": sorted(car_analysis.unread_computers(snapshot)),
         "active_codes": active,
         "adapter_voltage": snapshot["voltage"],
         "codes": codes,
@@ -1101,12 +1311,25 @@ def remember_snapshot(elm, snapshot):
         "freeze": snapshot["freeze"],
         "module_records": snapshot.get("module_records", []),
         "test_results": snapshot.get("test_results", []),
-        "since_clear": {"km": number(snapshot["values"].get(0x31)), "warm_ups": number(snapshot["values"].get(0x30))},
+        "use_counters": snapshot.get("use_counters", {}),
+        "since_clear": {"km": counted(snapshot["values"].get(0x31)), "warm_ups": counted(snapshot["values"].get(0x30))},
         "ecu_ids": ecu_fingerprint(snapshot),
         "supported_pids": sorted(f"{pid:02X}" for pid in snapshot["supported"]),
-        "values": {LIVE_PIDS[pid][0]: f"{'-' if value is None else format_value(value)} {LIVE_PIDS[pid][1]}".strip()
+        "values": {LIVE_PIDS[pid][0]: f"{'-' if value is None else format_value(value, pid)} {'' if value == 'Not reported' else LIVE_PIDS[pid][1]}".strip()
                    for pid, value in snapshot["values"].items()},
-    })
+    }
+
+
+def page_saved_values(values, lang=None):
+    """The latest values saved for a car, in the page's language. They're saved in English, with the unit after the value."""
+    units = {name: unit for name, unit, _ in LIVE_PIDS.values()}
+    shown = []
+    for name, saved in values.items():
+        unit = units.get(name, "")
+        written = next((end for end in (f" {unit}", f" {unit.replace('°C', 'C')}") if unit and saved.endswith(end)), "")
+        text = saved.removesuffix(written)
+        shown.append({"name": t(name, lang), "text": f"{t(text, lang)} {t(unit, lang) if written and text not in ('-', 'Not reported') else ''}".strip()})
+    return shown
 
 
 async def run_report(elm, _):
@@ -1136,12 +1359,15 @@ class LiveReader:
         rpm = number(self.values.get(0x0C))
         self.engine_running = None if rpm is None else rpm > 0
         self.engine_changed_at = float("-inf")
+        self.last_reading = datetime.now()
 
     def store(self, pid, value):
-        if value is None and self.values.get(pid) is not None:
+        if value is None:
+            self.values.setdefault(pid, None)
             return
         self.values[pid] = value
         self.read_at[pid] = time.monotonic()
+        self.last_reading = datetime.now()
         rpm = number(value) if pid == 0x0C else None
         if rpm is not None:
             if self.engine_running is not None and self.engine_running != (rpm > 0):
@@ -1158,6 +1384,10 @@ class LiveReader:
         limit = FAST_STALE_SECONDS + self.interval if pid in self.fast else SLOW_STALE_SECONDS
         age = time.monotonic() - read_at
         return t("{seconds} seconds ago", lang, seconds=int(age)) if age > limit else None
+
+    def quiet_seconds(self):
+        """How long since any value was last read."""
+        return time.monotonic() - max(self.read_at.values(), default=time.monotonic())
 
     async def fill(self):
         for pid in self.pids:
@@ -1186,7 +1416,7 @@ async def poll(elm, args, pids, writer=None, log_file=None):
     interactive = sys.stdout.isatty()
     reader = LiveReader(elm, pids)
     await reader.fill()
-    count = 0
+    count, written = 0, {}
     while args.samples is None or count < args.samples:
         if count:
             await reader.step()
@@ -1196,13 +1426,14 @@ async def poll(elm, args, pids, writer=None, log_file=None):
         print(datetime.now().strftime("%H:%M:%S") + ("  " + t("logging to {name}", name=log_file.name) if log_file else ""))
         for pid, value in values.items():
             name, unit, _ = LIVE_PIDS[pid]
-            print(f"  {t(name):22} {shown_value(value):>8} {t(unit)}")
+            print(f"  {t(name):22} {shown_value(value, pid):>8} {t(unit)}")
         print(f"  {t('Voltage at adapter (approximate)'):22} {t(reader.voltage):>8}")
         if interactive:
             print("\n" + t("Press Ctrl+C to stop."))
         if writer:
             writer.writerow([datetime.now().isoformat(timespec="milliseconds")]
-                            + ["" if values[p] is None else format_value(values[p]) for p in pids])
+                            + ["" if values[p] is None or reader.read_at.get(p) == written.get(p) else format_value(values[p], p) for p in pids])
+            written = dict(reader.read_at)
             log_file.flush()
         count += 1
         await asyncio.sleep(args.interval)
@@ -1213,6 +1444,8 @@ async def live_pids(elm):
     pids = [p for p in LIVE_PIDS if p in supported]
     if not pids:
         raise OBDError("The car reported no live values this tool can read.")
+    if SCALES_PID in supported:
+        await elm.read_scales()
     return pids
 
 
@@ -1230,6 +1463,41 @@ def column_title(pid, lang=None):
     return f"{t(name, lang)} ({t(unit, lang)})" if unit else t(name, lang)
 
 
+def recording_titles():
+    """Every column title a recording can have, in either language and as older versions wrote them, with its value."""
+    titles = {}
+    for lang in i18n.LANGUAGES:
+        for pid in reversed(LIVE_PIDS):
+            title = column_title(pid, lang)
+            titles.update({title: pid, title.replace("°C", "C"): pid, f"{title} ()": pid})
+    return titles
+
+
+def page_recording(path, lang=None):
+    """One recording for the page, with every reading, so the page can draw and zoom without asking again."""
+    recording = car_recordings.Recording(path, recording_titles())
+    columns = []
+    for column in recording.columns:
+        if not column["rows"]:
+            continue
+        pid = column["pid"]
+        name, unit = LIVE_PIDS[pid][:2] if pid is not None else (column["title"], "")
+        columns.append({"pid": None if pid is None else f"{pid:02X}", "name": t(name, lang), "unit": t(unit, lang) if unit else "",
+                        "system": "status" if pid is None else car_systems.value_system(pid),
+                        "rows": None if len(column["rows"]) == len(recording.times) else column["rows"],
+                        "values": [value if number(value) is not None else t(value, lang) for value in column["values"]]})
+    noticed = [item for item in car_analysis.recording_findings(recording.stats, recording.latest) if item["state"] != "unknown"]
+    return {"name": path.name, "kind": path.name.split("_")[0], "started": recording.started.isoformat(timespec="seconds"),
+            "seconds": recording.seconds, "times": recording.times,
+            "columns": columns, "drive": page_drive(recording.stats, lang), "findings": translated_findings(noticed, lang)}
+
+
+def keep_awake(on):
+    """Stop Windows from sleeping in the middle of a recording. The screen may still turn off."""
+    with contextlib.suppress(AttributeError, OSError):
+        ctypes.windll.kernel32.SetThreadExecutionState(KEEP_AWAKE if on else ALLOW_SLEEP)
+
+
 async def run_log(elm, args):
     enable_console_ansi_codes()
     pids = await live_pids(elm)
@@ -1244,6 +1512,21 @@ async def run_log(elm, args):
             print(t("Saved log: {path}", path=path))
 
 
+def page_monitors(snapshot, values, lang=None):
+    """Each computer's self-tests for the page, with a guide for every one that hasn't finished."""
+    word_for = lambda value: t(", ", lang).join(t(name, lang, bank=bank) for name, bank in value) if isinstance(value, list) else value
+    shown = {}
+    for header, status in snapshot["monitors"].items():
+        diesel = car_selftests.is_diesel(status["tests"])
+        guides = {}
+        for name, done in status["tests"]:
+            if not done:
+                guide = car_selftests.guide(name, diesel, values, snapshot.get("use_counters"))
+                guides[t(name, lang)] = {"needs": t(guide["needs"], lang), "notes": [t(text, lang, **{key: word_for(value) for key, value in filled.items()}) for text, filled in guide["notes"]]}
+        shown[header] = {**status, "tests": [[t(name, lang), done] for name, done in status["tests"]], "guides": guides, "diesel": diesel}
+    return shown
+
+
 def dashboard_state(snapshot, reader, demo=False, lang=None, cars=()):
     """Build what the page shows, with every label and name in the requested language."""
     freeze = snapshot["freeze"]
@@ -1251,17 +1534,19 @@ def dashboard_state(snapshot, reader, demo=False, lang=None, cars=()):
         "connected": True,
         "demo": demo,
         "cars": list(cars),
-        "time": datetime.now().strftime("%H:%M:%S"),
+        "time": reader.last_reading.strftime("%H:%M:%S"),
         "reading": reader.updates,
+        "unread": sorted(car_analysis.unread_computers(snapshot)),
+        "light": car_analysis.light_state(snapshot),
         "module_records": page_module_records(snapshot.get("module_records"), lang),
         "test_results": page_test_results(snapshot.get("test_results"), lang),
+        "use_counters": page_use_counters(snapshot.get("use_counters"), lang),
         "adapter": snapshot["adapter"],
         "protocol": snapshot["protocol"],
         "voltage": t(reader.voltage, lang),
         "known_modules": known_modules(snapshot["vehicle"]),
         "vehicle": {t(label, lang): modules for label, modules in snapshot["vehicle"].items()},
-        "monitors": {h: {**status, "tests": [[t(name, lang), done] for name, done in status["tests"]]}
-                     for h, status in snapshot["monitors"].items()},
+        "monitors": page_monitors(snapshot, reader.values, lang),
         "codes": {t(label, lang): {h: [{"code": c, "description": describe_dtc(c, lang), "system": car_systems.code_system(c)}
                                        for c in module_codes]
                                    for h, module_codes in modules.items()}
@@ -1277,7 +1562,7 @@ def dashboard_state(snapshot, reader, demo=False, lang=None, cars=()):
         "values": [*[{"pid": f"{pid:02X}", "name": t(LIVE_PIDS[pid][0], lang), "system": car_systems.value_system(pid), "tone": value_tone(pid, value),
                     "unit": "" if value == "Not reported" else t(LIVE_PIDS[pid][1], lang),
                     "value": value if isinstance(value, (int, float)) else None,
-                    "text": "-" if value is None else t(format_value(value), lang),
+                    "text": "-" if value is None else t(format_value(value, pid), lang),
                     "note": reader.age_note(pid, lang)}
                    for pid, value in reader.values.items()], *page_fuel_use(reader.values, lang)],
         "this_drive": [[t(name, lang), done] for name, done in snapshot["this_drive"] or []],
@@ -1290,12 +1575,15 @@ MOVING_KMH = 5
 
 
 def fuel_use(values):
-    """Estimate fuel use as (number, unit), or None. The air flow method only suits gasoline, as diesels run with spare air."""
+    """Estimate fuel use as (litres an hour, litres per 100 km or None when too slow to say), or None.
+
+    The air flow method only suits gasoline, as diesels run with spare air.
+    """
     litres_per_hour = car_analysis.litres_per_hour(values)
     if litres_per_hour is None:
         return None
     speed = number(values.get(0x0D))
-    return (litres_per_hour / speed * 100, "L/100km") if speed is not None and speed > MOVING_KMH else (litres_per_hour, "L/h")
+    return litres_per_hour, litres_per_hour / speed * 100 if speed is not None and speed > MOVING_KMH else None
 
 
 def value_tone(pid, value):
@@ -1325,7 +1613,8 @@ def recheck_hint(freeze, lang=None):
              conditions=t(", ", lang).join(parts)) if parts else None
 
 
-ECU_ROLES = {"7E8": ("Engine computer", "engine"), "7E9": ("Transmission computer", "transmission")}
+ECU_ROLES = {"7E8": ("Engine computer", "engine"), "7E9": ("Transmission computer", "transmission"),
+             "18DAF110": ("Engine computer", "engine"), "18DAF118": ("Transmission computer", "transmission")}
 
 
 RATING_AFTER_REPLIES = 50
@@ -1350,12 +1639,16 @@ def adapter_rating(elm):
 
 
 def translated_findings(found, lang=None):
-    """Fill in and translate findings for the page. A few values are words themselves, so they're translated too."""
+    """Fill in and translate findings for the page. A few values are words themselves, so they're translated too.
+
+    A name can also be a pair: a text and the values to fill in.
+    """
+    word_for = lambda name: t(name[0], lang, **name[1]) if isinstance(name, tuple) else t(name, lang)
     shown = []
     for item in found:
         values = {key: t(value, lang) if key in ("what", "light") else value for key, value in item["values"].items()}
         if "names" in item:
-            values["names"] = values["items"] = t(", ", lang).join(t(name, lang) for name in item["names"])
+            values["names"] = values["items"] = t(", ", lang).join(word_for(name) for name in item["names"])
         if "since" in item:
             values["since"] = t(item["since"], lang, **item["values"])
         shown.append({"id": item["id"], "title": t(item["title"], lang), "state": item["state"], "system": item["system"],
@@ -1365,7 +1658,7 @@ def translated_findings(found, lang=None):
 
 def car_check(snapshot, values, previous=None):
     vin = next(iter(snapshot["vehicle"].get("VIN", {}).values()), None)
-    found = car_analysis.used_car_check(snapshot, values, garage.model_year(vin))
+    found = car_analysis.used_car_check(snapshot, values, garage.model_year(vin), datetime.now().year)
     changed = sorted({change["label"] for changes in ecu_changes(snapshot, previous).values() for change in changes})
     if changed:
         found.insert(0, {**car_analysis.finding("software_changed", "Computer software changed", "warn",
@@ -1380,40 +1673,63 @@ def page_car_check(snapshot, values, lang=None, previous=None):
             "bad": sum(item["state"] == "bad" for item in found), "warn": sum(item["state"] == "warn" for item in found)}
 
 
-def car_check_report(snapshot, values, lang=None):
+def copy_note(copy, lang=None):
+    """A line for reports made from a car copy, since what they say was true when the copy was saved, not today."""
+    return [t("From a car copy saved on {time}, not a live car.", lang, time=str(copy.get("saved", "")).replace("T", " ")[:16])] if copy else []
+
+
+def car_check_report(snapshot, values, lang=None, previous=None, copy=None):
     """The used-car check as text, for keeping or showing to a mechanic."""
     labels = {"bad": "Check this", "warn": "Worth a look", "good": "Looks fine", "unknown": "Not enough data yet"}
     vin = next(iter(snapshot["vehicle"].get("VIN", {}).values()), None)
-    lines = [t("Used-car check", lang), datetime.now().strftime("%Y-%m-%d %H:%M"), f"{t('VIN', lang)}: {vin or t('unknown', lang)}", ""]
-    for item in translated_findings(car_check(snapshot, values), lang):
+    lines = [t("Used-car check", lang), datetime.now().strftime("%Y-%m-%d %H:%M"), *copy_note(copy, lang), f"{t('VIN', lang)}: {vin or t('unknown', lang)}", ""]
+    for item in translated_findings(car_check(snapshot, values, previous), lang):
         lines += [f"[{t(labels[item['state']], lang)}] {item['title']}", f"  {item['text']}", ""]
     lines.append(t("This check reads only the computers that answer, usually the engine and transmission. It can't see crash damage, mileage or wear, so it doesn't replace a mechanic's inspection.", lang))
     return "\n".join(lines)
 
 
+def page_drive(stats, lang=None):
+    """The figures for one drive, live or recorded, as rows of label and text."""
+    shown = lambda number_, unit: "-" if number_ is None else f"{number_:.0f}" if unit in ("", "rpm", "km/h") else f"{number_:.1f}"
+    return [{"label": t(label, lang), "text": f"{shown(number_, unit)} {t(unit, lang) if number_ is not None else ''}".strip()}
+            for label, number_, unit in car_analysis.drive_summary(stats)]
+
+
 def page_analysis(stats, values, snapshot, previous, lang=None):
     """Describe what this connection's readings show over time, for the Analysis page."""
     found = car_analysis.findings(stats, values, snapshot, previous, lambda monitor: monitor_name(monitor, lang))
-    shown = lambda number_, unit: "-" if number_ is None else f"{number_:.0f}" if unit in ("", "rpm", "km/h") else f"{number_:.1f}"
     ranges = []
     for pid, tally in stats.ranges.items():
         if pid in LIVE_PIDS and tally.count >= 2:
             ranges.append({"name": t(LIVE_PIDS[pid][0], lang), "unit": t(LIVE_PIDS[pid][1], lang), "system": car_systems.value_system(pid),
-                           "low": format_value(float(tally.low)), "average": format_value(float(tally.average)), "high": format_value(float(tally.high))})
+                           "low": format_value(float(tally.low), pid), "average": format_value(float(tally.average), pid), "high": format_value(float(tally.high), pid)})
     return {
         "findings": translated_findings(found, lang),
         "attention": sum(item["state"] in car_analysis.ATTENTION for item in found),
-        "drive": [{"label": t(label, lang), "text": f"{shown(number_, unit)} {t(unit, lang) if number_ is not None else ''}".strip()}
-                  for label, number_, unit in car_analysis.drive_summary(stats)],
+        "drive": page_drive(stats, lang),
         "ranges": ranges,
     }
 
 
 FINGERPRINT_ITEMS = ("Calibration ID", "Calibration check", "Software version", "Hardware number", "Part number")
-VIN_REGIONS = (("ABCDEFGH", "Africa"), ("JKLMNPR", "Asia"), ("STUVWXYZ", "Europe"), ("12345", "North America"), ("67", "Oceania"), ("89", "South America"))
-VIN_COUNTRIES = {"J": "Japan", "K": "South Korea", "L": "China", "M": "India", "W": "Germany", "V": "France or Spain", "S": "United Kingdom",
-                 "Z": "Italy", "Y": "Sweden or Finland", "T": "Czechia or Hungary", "1": "United States", "4": "United States",
-                 "5": "United States", "2": "Canada", "3": "Mexico", "9": "Brazil", "6": "Australia"}
+VIN_REGIONS = (("ABCDEFGH", "Africa"), ("JKLMNPR", "Asia"), ("STUVWXYZ", "Europe"), ("123457", "North America"), ("6", "Oceania"), ("89", "South America"))
+VIN_ORDER = "ABCDEFGHJKLMNPRSTUVWXYZ1234567890"
+VIN_COUNTRIES = (("AA", "AH", "South Africa"), ("JA", "J0", "Japan"), ("KL", "KR", "South Korea"), ("LA", "L0", "China"), ("MA", "ME", "India"), ("MF", "MK", "Indonesia"),
+                 ("ML", "MR", "Thailand"), ("NL", "NR", "Turkey"), ("PL", "PR", "Malaysia"), ("SA", "SM", "United Kingdom"), ("SN", "ST", "Germany"), ("SU", "SZ", "Poland"),
+                 ("TJ", "TP", "Czechia"), ("TR", "TV", "Hungary"), ("UU", "UZ", "Romania"), ("U5", "U7", "Slovakia"), ("VF", "VR", "France"), ("VS", "VW", "Spain"),
+                 ("WA", "W0", "Germany"), ("YF", "YK", "Finland"), ("YS", "YW", "Sweden"), ("ZA", "ZR", "Italy"), ("1A", "10", "United States"), ("2A", "20", "Canada"),
+                 ("3A", "3W", "Mexico"), ("4A", "40", "United States"), ("5A", "50", "United States"), ("6A", "6W", "Australia"), ("7A", "7E", "New Zealand"),
+                 ("7F", "70", "United States"), ("9A", "9E", "Brazil"), ("93", "99", "Brazil"))
+
+
+def built_in(vin):
+    """Where a car was built, from the first two characters of its VIN: a country if it's a common one, else a region."""
+    place = lambda character: VIN_ORDER.index(character)
+    for first, last, country in VIN_COUNTRIES:
+        if vin[0] == first[0] and place(first[1]) <= place(vin[1]) <= place(last[1]):
+            return country
+    return next((name for letters, name in VIN_REGIONS if vin[0] in letters), None)
 
 
 def ecu_fingerprint(snapshot):
@@ -1440,7 +1756,7 @@ def ecu_changes(snapshot, previous):
     for header, items in ecu_fingerprint(snapshot).items():
         for label, now_ in items.items():
             before = last.get(header, {}).get(label)
-            if before and before != now_:
+            if before and before.replace(", ", "") != now_.replace(", ", ""):
                 changes.setdefault(header, []).append({"label": label, "before": before, "now": now_, "since": since})
     return changes
 
@@ -1455,10 +1771,8 @@ def car_identity(snapshot, values, elm=None):
         year = garage.model_year(vin)
         if year:
             rows.append(("Model year", str(year)))
-        country = VIN_COUNTRIES.get(vin[:1].upper())
-        region = next((name for letters, name in VIN_REGIONS if vin[:1].upper() in letters), None)
-        if country or region:
-            rows.append(("Built in", country or region))
+        if built_in(vin.upper()):
+            rows.append(("Built in", built_in(vin.upper())))
     for pid, label in ((0x51, "Fuel type"), (0x1C, "OBD standard")):
         if values.get(pid) not in (None, ""):
             rows.append((label, str(values[pid])))
@@ -1469,9 +1783,9 @@ def car_identity(snapshot, values, elm=None):
     return rows
 
 
-def ecu_report(snapshot, values, previous=None, elm=None, scan=None, items=None, lang=None):
+def ecu_report(snapshot, values, previous=None, elm=None, scan=None, items=None, lang=None, copy=None):
     """Everything the ECU page shows, as text for keeping, copying or sending to a mechanic."""
-    lines = [t("ECU report", lang), datetime.now().strftime("%Y-%m-%d %H:%M"), ""]
+    lines = [t("ECU report", lang), datetime.now().strftime("%Y-%m-%d %H:%M"), *copy_note(copy, lang), ""]
     vin = next(iter(snapshot["vehicle"].get("VIN", {}).values()), None)
     lines.append(f"{t('VIN', lang)}: {vin or t('unknown', lang)}")
     lines += [f"{t(label, lang)}: {t(text, lang)}" for label, text in car_identity(snapshot, values, elm)]
@@ -1508,7 +1822,7 @@ def page_explorer(found, lang=None):
     for module in found.get("modules", []):
         items = [{"request": item["request"], "service": item["request"][:2], "names": ", ".join(t(name, lang) for name in item["names"][:3]),
                   "state": item["state"], "text": t(item["text"], lang) if item["state"] == "refused" else item["text"], "raw": item["raw"],
-                  "changed": item.get("changed", False), "before": item.get("before", "")}
+                  "changed": item.get("changed", False), "before": item.get("before", ""), "missed": item.get("missed", False)}
                  for item in module.get("items", []) if item["state"] != "silent"]
         counts = {state: sum(item["state"] == state for item in module.get("items", [])) for state in EXPLORER_STATES}
         modules.append({"header": module["header"], "request": module["request"], "name": t(module.get("name", "Unknown module"), lang),
@@ -1542,6 +1856,8 @@ def page_ecus(snapshot, busy=(), lang=None, previous=None, heard=None):
             if text:
                 rows.append({"label": t(label, lang), "text": text})
         rows += [{"label": t(item["label"], lang), "text": item["text"]} for item in (snapshot.get("ecu_details") or {}).get(header, [])]
+        if header in (snapshot.get("use_counters") or {}):
+            rows.append({"label": t("Engine starts counted", lang), "text": str(snapshot["use_counters"][header]["starts"])})
         faults = sorted({code for modules in snapshot["codes"].values() for code in modules.get(header, [])})
         car_vin = next(iter(vehicle.get("VIN", {}).values()), None)
         stored_vin = next((item["text"] for item in (snapshot.get("ecu_details") or {}).get(header, []) if item["label"] == "Stored VIN"), None)
@@ -1558,26 +1874,24 @@ def page_ecus(snapshot, busy=(), lang=None, previous=None, heard=None):
 
 
 def page_fuel_use(values, lang=None):
-    use = fuel_use(values)
-    return [] if use is None else [{"pid": "FUEL", "name": t("Fuel use (estimate)", lang), "system": "fuel_air", "tone": "", "unit": t(use[1], lang),
-                                    "value": use[0], "text": f"{use[0]:.1f}", "note": None}]
+    names = (("FUEL", "Fuel use per hour (estimate)", "L/h"), ("FUEL100", "Fuel use per 100 km (estimate)", "L/100km"))
+    return [{"pid": pid, "name": t(name, lang), "system": "fuel_air", "tone": "", "unit": t(unit, lang),
+             "value": use, "text": "-" if use is None else f"{use:.1f}", "note": None}
+            for (pid, name, unit), use in zip(names, fuel_use(values) or ())]
 
 
 def page_systems(snapshot, reader, lang=None):
     """Sort everything known about the car into systems, for the Car systems page."""
     systems = car_systems.empty_systems(lang)
 
-    def module_row(system, header, label):
-        names = snapshot["vehicle"].get("Module name", {})
-        if header in names:
-            systems[system]["values"].append({"name": t(label, lang), "text": f"{header} {names[header]}".strip(), "note": None})
-
-    module_row("engine", "7E8", "Engine module")
-    module_row("transmission", "7E9", "Transmission module")
+    for header, name in snapshot["vehicle"].get("Module name", {}).items():
+        if header in ECU_ROLES:
+            system = ECU_ROLES[header][1]
+            systems[system]["values"].append({"name": t("Engine module" if system == "engine" else "Transmission module", lang), "text": f"{header} {name}".strip(), "note": None})
     for pid, value in reader.values.items():
         unit = "" if value == "Not reported" else t(LIVE_PIDS[pid][1], lang)
         systems[car_systems.value_system(pid)]["values"].append({
-            "name": t(LIVE_PIDS[pid][0], lang), "text": f"{'-' if value is None else t(format_value(value), lang)} {unit}".strip(),
+            "name": t(LIVE_PIDS[pid][0], lang), "text": f"{'-' if value is None else t(format_value(value, pid), lang)} {unit}".strip(),
             "note": reader.age_note(pid, lang)})
     systems["electrical"]["values"].append({"name": t("Voltage at adapter (approximate)", lang), "text": t(reader.voltage, lang), "note": None})
     for item in page_fuel_use(reader.values, lang):
@@ -1649,22 +1963,22 @@ def charging_problem(values):
     return "resting" if CHARGING_DISCHARGING_VOLTS <= number(values.get(0x42)) < CHARGING_LOW_VOLTS else "fault"
 
 
-def car_alerts(snapshot, values, lang=None, charging_lasting=True):
-    """Warnings worth interrupting for. These are guides, not a diagnosis."""
+def car_warnings(snapshot, values, lang=None, charging_lasting=True):
+    """Warnings worth interrupting for, as (kind, text). These are guides, not a diagnosis."""
     alerts = []
     if any(status["mil"] for status in snapshot["monitors"].values()):
-        alerts.append(t("The check engine light is on. See the Fault codes page.", lang))
+        alerts.append(("light", t("The check engine light is on. See the Fault codes page.", lang)))
     coolant, volts, rpm = number(values.get(0x05)), number(values.get(0x42)), number(values.get(0x0C))
     if coolant is not None and coolant >= 110:
-        alerts.append(t("Coolant is at {value} °C, which may mean overheating. If the car's temperature gauge agrees, stop safely and let the engine cool.", lang, value=round(coolant)))
+        alerts.append(("hot", t("Coolant is at {value} °C, which may mean overheating. If the car's temperature gauge agrees, stop safely and let the engine cool.", lang, value=round(coolant))))
     if volts is not None and rpm is not None:
         if charging_out_of_range(values) and charging_lasting:
             if volts < CHARGING_LOW_VOLTS:
-                alerts.append(t("Voltage is {value} V with the engine running. The alternator may not be charging.", lang, value=f"{volts:.1f}"))
+                alerts.append(("charging", t("Voltage is {value} V with the engine running. The alternator may not be charging.", lang, value=f"{volts:.1f}")))
             else:
-                alerts.append(t("Voltage is {value} V with the engine running. The charging system may be overcharging.", lang, value=f"{volts:.1f}"))
+                alerts.append(("charging", t("Voltage is {value} V with the engine running. The charging system may be overcharging.", lang, value=f"{volts:.1f}")))
         elif rpm == 0 and volts < 11.8:
-            alerts.append(t("Voltage is {value} V with the engine off. The battery is low, so start the engine or turn off the ignition soon.", lang, value=f"{volts:.1f}"))
+            alerts.append(("battery", t("Voltage is {value} V with the engine off. The battery is low, so start the engine or turn off the ignition soon.", lang, value=f"{volts:.1f}")))
     return alerts
 
 
@@ -1693,6 +2007,9 @@ class Job:
         Job.changes += 1
 
     def write(self, text):
+        """Add output. Text that starts with a carriage return takes the place of the last line, as it does in a terminal."""
+        if text.startswith("\r"):
+            self.output, text = self.output[:self.output.rfind("\n") + 1], text[1:]
         self.output = (self.output + text)[-self.MAX_OUTPUT:]
         Job.changes += 1
 
@@ -1701,14 +2018,19 @@ class Job:
 
     def view(self):
         return {"id": self.number, "action": self.action, "params": self.params, "status": self.status,
-                "output": self.output, "started": self.started, "lang": self.lang}
+                "output": self.output, "started": self.started, "lang": self.lang, "can_stop": self.can_stop()}
+
+    def can_stop(self):
+        return self.action in WEB_ACTIONS and (self.status == "queued" or self.status == "running" and self.action not in RUNS_TO_THE_END)
 
 
 WEB_ACTIONS = ("battery", "starttest", "info", "codes", "report", "scan", "ecuread", "explore", "exploredeep", "exploreagain", "profile", "clear")
+RUNS_TO_THE_END = ("clear", "battery")
 MOMENT_SECONDS = 30
 MAX_MOMENTS_SHOWN = 10
 MAX_JOBS_KEPT = 20
 MAX_JOBS_WAITING = 5
+CODES_SHOWN = 60
 
 
 class DashboardApp:
@@ -1752,6 +2074,14 @@ class DashboardApp:
         self.explorer = None
         self.was_disconnected = False
         self.skip_wait = False
+        self.record_drives = settings.load().get("record_drives") is True
+        self.recording_declined = False
+        self.recording_problem = None
+        self.page_language = None
+        self.chosen_adapter = saved_adapter()
+        self.awake = False
+        self.moments_of = None
+        self.switching = False
 
     def save_car_copy(self, lang=None):
         """Save what this car has answered. Returns (file name, None), or (None, why it can't)."""
@@ -1774,13 +2104,17 @@ class DashboardApp:
     def switch_connection(self):
         """Let go of whatever is connected, and connect again straight away to the car or the copy."""
         self.skip_wait = True
+        self.adapter = None
         self.reconnect()
+        if self.copy:
+            self.message = (READING_COPY, {})
         if self.connecting is not None:
+            self.switching = True
             self.connecting.cancel()
 
     def open_car_copy(self, file_name, lang=None):
         """Run the app from a saved copy. Returns why it can't, or None."""
-        if self.job_changing_car():
+        if self.clearing():
             return t("Fault codes are being cleared. Wait for that to finish, then open the copy.", lang)
         try:
             copy = car_copy.load_copy(car_copy.copy_folder(self.args.demo), file_name)
@@ -1800,6 +2134,7 @@ class DashboardApp:
             self.stay_disconnected = True
             self.link_state = "stopping"
             if self.connecting is not None:
+                self.switching = True
                 self.connecting.cancel()
         else:
             self.switch_connection()
@@ -1812,13 +2147,13 @@ class DashboardApp:
             return t("That isn't a car copy.", lang)
         return None
 
-    def job_changing_car(self):
-        """A clear must finish once it has started, or the driver can't tell whether it happened."""
-        return any(job.action == "clear" and job.status in ("queued", "running") for job in self.jobs)
+    def clearing(self):
+        """A clear must finish once it has started, or the driver can't tell whether it happened. A queued one can be dropped."""
+        return any(job.action == "clear" and job.status == "running" for job in self.jobs)
 
     def disconnect(self, lang=None):
         """Stop using the car and the adapter, and stay that way until asked. Returns why it can't, or None."""
-        if self.job_changing_car():
+        if self.clearing():
             return t("Fault codes are being cleared. Wait for that to finish, then disconnect.", lang)
         if self.link_state == "off":
             return None
@@ -1837,13 +2172,14 @@ class DashboardApp:
 
     def mark_disconnected(self):
         self.snapshot = self.reader = self.link = self.adapter = self.elm = None
+        self.switching = False
         self.message = ("Disconnected. It's safe to unplug the adapter.", {})
         self.link_state = "off"
         self.activity.event("Disconnected. It's safe to unplug the adapter.", "good")
 
     def refresh_followup(self, elm, snapshot):
         """Bring the fault follow-up up to date with the reading just saved. Earlier visits stay as they were at the start."""
-        if elm.demo or not self.previous:
+        if not elm.is_saved() or not self.previous:
             return
         with contextlib.suppress(OSError, ValueError, AttributeError):
             self.previous["followup"] = garage.fault_followup(garage.load_car(garage.car_key(elm.vehicle or snapshot["vehicle"])))
@@ -1860,11 +2196,14 @@ class DashboardApp:
         self.recent.append((now, datetime.now().isoformat(timespec="milliseconds"), dict(self.reader.values)))
         trouble = self.trouble_now()
         if self.known_trouble is None:
-            self.known_trouble = trouble
+            last_visit = next(iter(self.previous.get("sessions", [])[-1:]), {})
+            self.known_trouble = trouble | set(last_visit.get("checks") or [])
         new = trouble - self.known_trouble
         self.known_trouble |= trouble
         if new and self.moment is None:
-            self.moment = {"reason": sorted(new), "until": now + MOMENT_SECONDS}
+            self.moment = {"reason": sorted(new), "until": now + MOMENT_SECONDS, "after": round(now - self.recent[0][0], 1)}
+        elif new:
+            self.moment["reason"] = sorted({*self.moment["reason"], *new})
         if self.moment is None:
             while self.recent and now - self.recent[0][0] > MOMENT_SECONDS:
                 self.recent.popleft()
@@ -1875,27 +2214,37 @@ class DashboardApp:
         moment, self.moment = self.moment, None
         if moment is None or not self.recent or self.args.demo or elm.demo:
             return
-        pids = [pid for pid in self.reader.values if pid in LIVE_PIDS]
+        pids, lang = [pid for pid in self.reader.values if pid in LIVE_PIDS], self.page_language
         try:
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             path = LOG_DIR / f"moment_{datetime.now():%Y%m%d_%H%M%S}.csv"
             with path.open("x", newline="", encoding="utf-8-sig") as file:
                 writer = csv.writer(file)
-                writer.writerow([t("time")] + [column_title(pid) for pid in pids])
+                writer.writerow([t("time", lang)] + [column_title(pid, lang) for pid in pids])
                 for _, stamp, values in self.recent:
-                    writer.writerow([stamp] + ["" if values.get(pid) is None else format_value(values[pid]) for pid in pids])
+                    writer.writerow([stamp] + ["" if values.get(pid) is None else format_value(values[pid], pid) for pid in pids])
         except OSError as error:
             self.activity.event("Could not save this car's info: {error}", "bad", error=error)
             return
-        self.moments.append({"time": garage.now(), "reason": moment["reason"], "file": str(path)})
+        self.note_recording(path.name, elm, reason=moment["reason"], after=moment["after"])
+        self.moments.append({"time": garage.now(), "reason": moment["reason"], "file": str(path), "name": path.name})
         del self.moments[:-MAX_MOMENTS_SHOWN]
         self.activity.event("Saved the readings from around a new problem: {path}", "good", path=str(path))
+
+    def note_recording(self, name, elm, **details):
+        """Keep which car a recording belongs to. The recording itself matters more, so a failure here doesn't stop it."""
+        source = "demo" if self.args.demo else "copy" if elm.demo else None
+        vehicle = elm.vehicle or (self.snapshot or {}).get("vehicle") or {}
+        with contextlib.suppress(OSError):
+            car = None if source else car_recordings.car_mark(garage.car_key(vehicle), settings.secret())
+            car_recordings.remember(LOG_DIR, name, source=source, car=car, **details)
 
     def start_drive(self, elm, snapshot):
         self.drive = {"id": garage.now(), "started": garage.now(), "ended": garage.now(), "seconds": 0, "adapter": elm.version,
                       "protocol": elm.protocol, "top_speed": None, "top_rpm": None, "top_coolant": None,
                       "low_volts": None, "high_volts": None, "updates": 0}
         self.drive_began = time.monotonic()
+        self.stats.fuel_at_start = self.stats.fuel_now = number(snapshot["values"].get(0x2F))
         self.save_drive(elm, snapshot)
 
     def track_drive(self, elm, snapshot):
@@ -1915,7 +2264,7 @@ class DashboardApp:
             self.save_drive(elm, snapshot)
 
     def save_drive(self, elm, snapshot):
-        if self.drive is None or elm.demo or self.args.demo:
+        if self.drive is None or not elm.is_saved() or self.args.demo:
             return
         codes = snapshot["codes"]
         self.drive.update(ended=garage.now(), seconds=round(time.monotonic() - self.drive_began),
@@ -1932,6 +2281,21 @@ class DashboardApp:
             self.cars = garage.summaries()
         except OSError as error:
             print(t("Could not save this car's info: {error}", error=error), flush=True)
+
+    def save_late_identity(self, elm):
+        """Save the software details again as the connection ends, since a slow computer can send its calibration check late."""
+        if not elm.is_saved() or self.args.demo:
+            return
+        try:
+            garage.update_ecus(elm.vehicle or self.snapshot["vehicle"], ecu_fingerprint(self.snapshot))
+        except OSError as error:
+            print(t("Could not save this car's info: {error}", error=error), flush=True)
+
+    async def before_closing(self):
+        """Let a clear that has started finish, or the driver can't tell whether it happened."""
+        began = time.monotonic()
+        while self.clearing() and time.monotonic() - began < CLEAR_WAIT_SECONDS:
+            await asyncio.sleep(0.05)
 
     def track_charging(self):
         kind = charging_problem(self.reader.values)
@@ -1969,6 +2333,7 @@ class DashboardApp:
                 snapshot["freeze"] = None
             elif not snapshot["freeze"] or snapshot["freeze"]["code"] not in stored:
                 snapshot["freeze"] = await read_freeze_frame(elm)
+            snapshot["values"].update(self.reader.values if self.reader else {})
             remember_snapshot(elm, snapshot)
             self.refresh_followup(elm, snapshot)
 
@@ -1983,7 +2348,7 @@ class DashboardApp:
         def identity(adapter):
             rows = [row("Name", adapter.device_name or t("unknown", lang))]
             if adapter.device_address:
-                rows.append(row("Bluetooth address", adapter.device_address))
+                rows.append(row("Address" if wifi_address(adapter.device_address) else "Bluetooth address", adapter.device_address))
             rows.append(row("Reported version", adapter.version))
             if adapter.description:
                 rows.append(row("Reported description", adapter.description))
@@ -2059,10 +2424,26 @@ class DashboardApp:
         self.waiting.append(job)
         return job, None
 
+    def stop_job(self, number, lang=None):
+        """Take a command out of the queue, or end a running one before its next request. Returns why it can't, or None."""
+        job = next((job for job in self.jobs if job.number == number), None)
+        if job is None or job.status not in ("queued", "running"):
+            return t("That command has already finished.", lang)
+        if not job.can_stop():
+            return t("This command runs to its end once it has started.", lang)
+        if job in self.waiting:
+            self.waiting.remove(job)
+            job.status = "stopped"
+            job.write(t("Stopped before it started, so nothing was read or changed.", job.lang) + "\n")
+        elif self.elm is not None:
+            self.elm.transport.stop_asked = True
+        return None
+
     async def run_job(self, elm, job):
         previous = i18n.current_language()
         i18n.set_language(job.lang)
         job.status = "running"
+        self.stay_awake()
         finished = None
         try:
             with contextlib.redirect_stdout(job):
@@ -2087,13 +2468,20 @@ class DashboardApp:
                 self.snapshot = await read_snapshot(elm)
                 for pid, value in self.snapshot["values"].items():
                     self.reader.store(pid, value)
+                remember_snapshot(elm, self.snapshot)
+                self.refresh_followup(elm, self.snapshot)
+                self.known_trouble = None
             elif job.action == "battery":
                 await elm.setup()
-        except (OBDError, ValueError) as error:
+        except (OBDError, ValueError, OSError) as error:
             job.status = finished or "failed"
             job.write(f"{error}\n")
             if finished or (isinstance(error, OBDError) and error.text in (ADAPTER_RESTARTED, ADAPTER_SILENT)):
                 raise
+        except CommandStopped:
+            job.status = finished = "stopped"
+            job.write("\n" + t("Stopped. What it had read so far isn't kept.", job.lang) + "\n")
+            await elm.restore_addressing()
         except asyncio.CancelledError:
             job.status = finished or "failed"
             job.write(t("Stopped because you disconnected.", job.lang) + "\n")
@@ -2103,8 +2491,10 @@ class DashboardApp:
             job.write(t("Error: {error}", error=error) + "\n")
             raise
         finally:
+            elm.transport.stop_asked = False
+            self.stay_awake()
             i18n.set_language(previous)
-            if not self.args.demo and not elm.demo:
+            if not self.args.demo and elm.is_saved():
                 try:
                     garage.add_test(elm.vehicle or {}, job.action, job.status, job.output)
                 except OSError as error:
@@ -2150,6 +2540,9 @@ class DashboardApp:
             params = body.get("params") if isinstance(body.get("params"), dict) else {}
             job, refusal = self.submit(body.get("action"), params, lang)
             return (400, {"error": refusal}) if refusal else (200, job.view())
+        if method == "POST" and path == "/api/job/stop":
+            refusal = self.stop_job(body.get("id"), lang)
+            return (409, {"error": refusal}) if refusal else (200, {})
         if method == "GET" and path == "/api/copies":
             return 200, car_copy.list_copies(car_copy.copy_folder(self.args.demo))
         if method == "POST" and path == "/api/copy/save":
@@ -2171,8 +2564,10 @@ class DashboardApp:
                 return 409, {"error": t("Reports aren't saved in demo mode.", lang)}
             REPORT_DIR.mkdir(parents=True, exist_ok=True)
             report = REPORT_DIR / f"check_{datetime.now():%Y%m%d_%H%M%S}.txt"
-            report.write_text(car_check_report(self.snapshot, self.reader.values, lang) + "\n", encoding="utf-8")
+            report.write_text(car_check_report(self.snapshot, self.reader.values, lang, self.previous, self.copy) + "\n", encoding="utf-8")
             return 200, {"file": str(report)}
+        if method == "GET" and path == "/api/explorer":
+            return 200, self.explorer_view(lang)
         if method == "GET" and path == "/api/explorer/report":
             if not self.explorer:
                 return 409, {"error": t("Map the car's computers first, then read again to compare.", lang)}
@@ -2180,7 +2575,7 @@ class DashboardApp:
         if method == "GET" and path == "/api/ecu/report":
             if self.snapshot is None or self.reader is None:
                 return 409, {"error": t("Not connected to a car", lang)}
-            return 200, {"text": ecu_report(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang)}
+            return 200, {"text": ecu_report(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang, self.copy)}
         if method == "POST" and path == "/api/ecu/save":
             if self.snapshot is None or self.reader is None:
                 return 409, {"error": t("Not connected to a car", lang)}
@@ -2188,7 +2583,7 @@ class DashboardApp:
                 return 409, {"error": t("Reports aren't saved in demo mode.", lang)}
             REPORT_DIR.mkdir(parents=True, exist_ok=True)
             report = REPORT_DIR / f"ecu_{datetime.now():%Y%m%d_%H%M%S}.txt"
-            report.write_text(ecu_report(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang) + "\n", encoding="utf-8")
+            report.write_text(ecu_report(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang, self.copy) + "\n", encoding="utf-8")
             return 200, {"file": str(report)}
         if method == "POST" and path == "/api/car/tank":
             key = str(body.get("key", ""))
@@ -2201,6 +2596,8 @@ class DashboardApp:
             key = str(body.get("key", ""))
             if self.args.demo or not re.fullmatch(r"[\w-]+", key) or not garage.delete_car(key):
                 return 404, {"error": t("Not found", lang)}
+            if self.link is not None and key == garage.car_key(self.link.vehicle or {}):
+                self.link.forgotten = True
             self.cars = garage.summaries()
             return 200, {}
         if method == "POST" and path == "/api/disconnect":
@@ -2218,8 +2615,41 @@ class DashboardApp:
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
             return 200, job.view()
+        if path.startswith("/api/recording"):
+            return await self.recordings_api(method, path, query, body, lang)
+        if method == "POST" and path == "/api/settings":
+            if isinstance(body.get("record_drives"), bool):
+                self.record_drives, self.recording_declined, self.recording_problem = body["record_drives"], False, None
+                settings.save(record_drives=self.record_drives or None)
+                if not self.record_drives and self.recording and self.recording["by_itself"]:
+                    self.stop_recording()
+            return 200, {"record_drives": self.record_drives}
+        if method == "POST" and path == "/api/adapters/find":
+            if self.link is not None or self.args.demo:
+                return 409, {"error": t("Disconnect first, then look for other adapters.", lang)}
+            try:
+                return 200, await nearby_adapters()
+            except OBDError as error:
+                return 409, {"error": t(error.text, lang, **error.values)}
+        if method == "POST" and path == "/api/adapters/choose":
+            address, name = str(body.get("address") or "").strip().upper(), " ".join(str(body.get("name") or "").split())[:60]
+            if "address" in body and not ADAPTER_ADDRESS.fullmatch(address) and not wifi_address(address):
+                return 400, {"error": t("Enter the adapter's own address and port, such as 192.168.0.10:35000.", lang)}
+            self.chosen_adapter = {"address": address, "name": name or address} if address else None
+            settings.save(adapter=self.chosen_adapter)
+            if self.link is None and not self.copy and self.link_state == "on":
+                self.switch_connection()
+            return 200, {"adapter": self.chosen_adapter and self.chosen_adapter["name"]}
+        if method == "POST" and path == "/api/folder":
+            folder = {"recordings": LOG_DIR, "reports": REPORT_DIR}.get(body.get("which"))
+            if folder is None or self.args.demo:
+                return 409, {"error": t("Folders aren't opened in demo mode.", lang) if folder else t("Not found", lang)}
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(folder)
+            return 200, {}
         if method == "POST" and path == "/api/record":
             if not body.get("on"):
+                self.recording_declined = True
                 self.stop_recording()
                 return 200, self.recording_status(lang)
             refusal = self.start_recording(lang)
@@ -2228,22 +2658,33 @@ class DashboardApp:
             code = str(query.get("code", "")).strip().upper()
             if not re.fullmatch(r"[PCBU][0-3][0-9A-F]{3}", code):
                 return 400, {"error": t("Enter a code like P0420.", lang)}
-            details = dtc_details(code) or {}
+            details = dtc_details(code, lang) or {}
             return 200, {"code": code, "title": describe_dtc(code, lang), "found": bool(details), **details,
                          "oem": [{"make": make, "meaning": meaning} for make, meaning in sorted(oem_meanings(code).items())],
                          "plans": page_plans(code, lang)}
-        if self.args.demo and path in ("/api/reports", "/api/report"):
+        if method == "GET" and path == "/api/dtc/search":
+            found = search_codes(str(query.get("text", "")))
+            return 200, {"total": len(found), "codes": [{"code": code, "title": describe_dtc(code, lang), "system": car_systems.code_system(code)}
+                                                        for code in found[:CODES_SHOWN]]}
+        if self.args.demo and path in ("/api/reports", "/api/report", "/api/report/delete"):
             return (200, []) if path == "/api/reports" else (404, {"error": t("Not found", lang)})
         if method == "GET" and path == "/api/reports":
             files = sorted(REPORT_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True) if REPORT_DIR.is_dir() else []
             return 200, [{"name": p.name, "time": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
                          for p in files[:100]]
-        if method == "GET" and path == "/api/report":
-            name = query.get("name", "")
+        if path in ("/api/report", "/api/report/delete"):
+            name = str((query if method == "GET" else body).get("name", ""))
             path_on_disk = REPORT_DIR / name
             if not re.fullmatch(r"[\w-]+\.txt", name) or not path_on_disk.is_file():
                 return 404, {"error": t("Not found", lang)}
-            return 200, {"name": name, "text": path_on_disk.read_text(encoding="utf-8")}
+            if method == "GET" and path == "/api/report":
+                return 200, {"name": name, "text": path_on_disk.read_text(encoding="utf-8")}
+            if method == "POST" and path == "/api/report/delete":
+                try:
+                    path_on_disk.unlink()
+                except OSError as error:
+                    return 409, {"error": t("Could not delete it. If it's open in another program, close it there first. ({error})", lang, error=error)}
+                return 200, {}
         if method == "GET" and path == "/api/car":
             key = query.get("key", "")
             record = garage.load_car(key) if re.fullmatch(r"[\w-]+", key) and not self.args.demo else {}
@@ -2251,7 +2692,8 @@ class DashboardApp:
                 return 404, {"error": t("Not found", lang)}
             faults = [{**fault, "description": describe_dtc(fault["code"], lang), "system": car_systems.code_system(fault["code"])}
                       for fault in garage.fault_history(record)]
-            return 200, {**record, "faults": faults, "timeline": garage.timeline(record)}
+            latest = page_saved_values((record.get("status") or {}).get("values") or {}, lang)
+            return 200, {**record, "faults": faults, "timeline": garage.timeline(record), "trends": page_trends(record, lang), "latest": latest}
         if method == "POST" and path == "/api/car/name":
             key = str(body.get("key", ""))
             if self.args.demo or not re.fullmatch(r"[\w-]+", key) or not garage.set_name(key, body.get("name", "")):
@@ -2266,33 +2708,80 @@ class DashboardApp:
             return 200, self.activity.view(after, lang)
         return 404, {"error": t("Not found", lang)}
 
+    async def recordings_api(self, method, path, query, body, lang):
+        """Answer the page's requests about saved recordings. Returns (HTTP status, data)."""
+        running = self.recording["path"].name if self.recording else None
+        cars = {}
+        with contextlib.suppress(OSError):
+            cars = {car_recordings.car_mark(car["key"], settings.secret()): car["key"] for car in self.cars}
+        described = lambda details: {"car": cars.get(details.get("car")), "source": details.get("source"),
+                                     "reason": [t(reason, lang) for reason in details.get("reason") or []]}
+        if method == "GET" and path == "/api/recordings":
+            found = await asyncio.to_thread(car_recordings.listing, LOG_DIR, self.args.demo)
+            return 200, [{**item, **described(item), "running": item["name"] == running} for item in found]
+        name = str((query if method == "GET" else body).get("name", ""))
+        file = car_recordings.find(LOG_DIR, name, self.args.demo)
+        if file is None:
+            return 404, {"error": t("Not found", lang)}
+        if name == running:
+            return 409, {"error": t("This recording is still running. Stop it first.", lang)}
+        if method == "GET" and path == "/api/recording":
+            details = car_recordings.about(LOG_DIR).get(name, {})
+            try:
+                return 200, {**await asyncio.to_thread(page_recording, file, lang), **described(details), "after": details.get("after")}
+            except (OSError, ValueError) as error:
+                return 409, {"error": t(str(error), lang)}
+        if method == "POST" and path == "/api/recording/delete":
+            try:
+                car_recordings.delete(LOG_DIR, name, self.args.demo)
+            except OSError as error:
+                return 409, {"error": t("Could not delete it. If it's open in another program, close it there first. ({error})", lang, error=error)}
+            self.moments = [moment for moment in self.moments if moment["name"] != name]
+            if self.last_summary and self.last_summary["name"] == name:
+                self.last_summary = None
+            return 200, {}
+        return 404, {"error": t("Not found", lang)}
+
     def state(self, lang=None):
-        if self.snapshot is None:
+        self.page_language = lang or self.page_language
+        if self.snapshot is None or self.switching:
             text, values = self.message
             return {"connected": False, "message": t(text, lang, **values), "cars": self.cars,
-                    "device": self.device_status(lang), "link": self.link_state, "searching": self.link is None, "copy": self.copy_status(), "can_save_copy": False}
+                    "device": self.device_status(lang), "link": self.link_state, "searching": self.link is None, "copy": self.copy_status(), "can_save_copy": False,
+                    "record_drives": self.record_drives, "chosen_adapter": self.chosen_adapter and self.chosen_adapter["name"],
+                    "explorer": self.explorer_version()}
         state = dashboard_state(self.snapshot, self.reader, self.args.demo and not self.copy, lang, self.cars)
         state["device"] = self.device_status(lang)
-        state["alerts"] = car_alerts(self.snapshot, self.reader.values, lang, self.charging_lasting())
+        warnings = car_warnings(self.snapshot, self.reader.values, lang, self.charging_lasting())
+        state["warnings"], state["alerts"] = [kind for kind, _ in warnings], [text for _, text in warnings]
         state["alerts"] += [t("Module {header} says it's busy, so its readings are paused. They usually return within a minute.", lang, header=header)
                             for header in sorted(self.elm.busy_modules())] if self.elm else []
+        if self.recording_problem:
+            text, values = self.recording_problem
+            state["alerts"].append(t("This drive isn't being recorded. {problem}", lang, problem=t(text, lang, **values)))
         state["recording"] = self.recording_status(lang)
+        state["record_drives"] = self.record_drives
         state["link"] = self.link_state
         state["copy"] = self.copy_status()
         state["can_save_copy"] = not self.copy and self.elm is not None
         state["analysis"] = page_analysis(self.stats, self.reader.values, self.snapshot, self.previous, lang)
-        state["analysis"]["moments"] = [{"time": moment["time"], "file": moment["file"], "reason": t(", ", lang).join(t(name, lang) for name in moment["reason"])}
+        state["analysis"]["moments"] = [{"time": moment["time"], "file": moment["file"], "name": moment["name"],
+                                         "reason": t(", ", lang).join(t(name, lang) for name in moment["reason"])}
                                         for moment in reversed(self.moments)]
         state["car_check"] = page_car_check(self.snapshot, self.reader.values, lang, self.previous)
         state["ecus"] = page_ecus(self.snapshot, self.elm.busy_modules() if self.elm else (), lang, self.previous, self.elm.heard if self.elm else None)
-        state["explorer"] = self.explorer_view(lang)
+        state["explorer"] = self.explorer_version()
         state["ecu_tools"] = page_ecu_tools(self.snapshot, self.reader.values, self.previous, self.elm, self.scan, self.identity_items, lang)
         state["session"] = self.connections
         return state
 
+    def explorer_version(self):
+        """What the page compares to know when to ask for the map again. A deep map is too big to send with every state."""
+        return self.explorer and f"{self.explorer.get('time')}/{self.explorer.get('compared')}/{self.explorer.get('deep')}"
+
     def explorer_view(self, lang=None):
-        """The explorer map for the page. A deep map can hold thousands of items, and the page asks several times a
-        second, so it's only built again when the map or the language changes. Each new map is a new object."""
+        """The explorer map for the page. A deep map can hold thousands of items, so it's only built again when the map
+        or the language changes. Each new map is a new object."""
         key = lang or i18n.current_language()
         cached = getattr(self, "_explorer_view", None)
         if cached and cached[0] is self.explorer and cached[1] == key:
@@ -2304,39 +2793,76 @@ class DashboardApp:
     def copy_status(self):
         return self.copy and {"name": self.copy.get("name"), "saved": self.copy.get("saved")}
 
-    def start_recording(self, lang=None):
+    def start_recording(self, lang=None, by_itself=False):
         """Start saving live values to a CSV file. Returns why it can't start, or None."""
         if self.reader is None or self.elm is None:
             return t("Not connected to a car", lang)
         if self.recording:
             return t("Recording is already running.", lang)
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
-        stem, number_tried = f"drive_{datetime.now():%Y%m%d_%H%M%S}", 0
-        while True:
-            path = LOG_DIR / (f"{stem}.csv" if not number_tried else f"{stem}_{number_tried}.csv")
-            try:
-                log_file = path.open("x", newline="", encoding="utf-8-sig")
-                break
-            except FileExistsError:
-                number_tried += 1
+        pids, stem, number_tried = list(self.reader.values), f"drive_{datetime.now():%Y%m%d_%H%M%S}", 0
+        try:
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            while True:
+                path = LOG_DIR / (f"{stem}.csv" if not number_tried else f"{stem}_{number_tried}.csv")
+                try:
+                    log_file = path.open("x", newline="", encoding="utf-8-sig")
+                    break
+                except FileExistsError:
+                    number_tried += 1
+        except OSError as error:
+            if by_itself:
+                self.recording_problem = ("Could not start recording: {error}", {"error": error})
+            return t("Could not start recording: {error}", lang, error=error)
+        self.recording_problem = None
         writer = csv.writer(log_file)
-        pids = list(self.reader.values)
         writer.writerow([t("time", lang)] + [column_title(p, lang) for p in pids])
+        self.note_recording(path.name, self.elm)
         self.recording = {"path": path, "file": log_file, "writer": writer, "pids": pids, "rows": 0,
                           "started": time.monotonic(), "highest": {}, "speed_total": 0.0, "speed_rows": 0,
-                          "written": dict(self.reader.read_at)}
+                          "written": dict(self.reader.read_at), "by_itself": by_itself}
         self.last_summary = None
+        self.stay_awake()
         return None
+
+    def stay_awake(self):
+        """Keep Windows from sleeping while a drive is recorded, or a real car's engine or a command on it runs. Let it sleep otherwise."""
+        busy = self.elm is not None and not self.elm.demo and (
+            self.reader is not None and self.reader.engine_running or any(job.status == "running" for job in self.jobs))
+        wanted = bool(self.recording or busy)
+        if wanted != self.awake:
+            self.awake = wanted
+            keep_awake(wanted)
+
+    def record_by_itself(self):
+        """Record each drive without being asked, from when the engine starts until some time after it stops."""
+        if not self.record_drives or self.args.demo or self.elm is None or self.elm.demo:
+            return
+        running = self.reader.engine_running
+        if not running:
+            self.recording_declined = False
+        if self.recording is None:
+            if running and not self.recording_declined:
+                problem = self.start_recording(self.page_language, by_itself=True)
+                if problem:
+                    self.recording_declined = True
+                    self.activity.event(problem, "bad")
+        elif self.recording["by_itself"] and running is False and time.monotonic() - self.reader.engine_changed_at >= AUTO_STOP_SECONDS:
+            self.stop_recording()
 
     def record_row(self):
         recording = self.recording
         if not recording or self.reader is None:
             return
         values, read_at, written = self.reader.values, self.reader.read_at, recording["written"]
-        cells = ["" if values.get(p) is None or read_at.get(p) == written.get(p) else format_value(values[p]) for p in recording["pids"]]
+        cells = ["" if values.get(p) is None or read_at.get(p) == written.get(p) else format_value(values[p], p) for p in recording["pids"]]
         written.update({p: read_at.get(p) for p in recording["pids"]})
-        recording["writer"].writerow([datetime.now().isoformat(timespec="milliseconds")] + cells)
-        recording["file"].flush()
+        try:
+            recording["writer"].writerow([datetime.now().isoformat(timespec="milliseconds")] + cells)
+            recording["file"].flush()
+        except OSError as error:
+            self.recording_declined = True
+            self.stop_recording(error)
+            return
         recording["rows"] += 1
         for pid in (0x0C, 0x0D, 0x05):
             value = number(values.get(pid))
@@ -2347,19 +2873,26 @@ class DashboardApp:
             recording["speed_total"] += speed
             recording["speed_rows"] += 1
 
-    def stop_recording(self):
-        """Close the file and keep a summary of what was recorded."""
+    def stop_recording(self, problem=None):
+        """Close the file and keep a summary of what was recorded. A problem is an error that ended it."""
         recording = self.recording
         if not recording:
             return
-        recording["file"].close()
+        self.recording = None
+        self.stay_awake()
+        try:
+            recording["file"].close()
+        except OSError as error:
+            problem = problem or error
+        if problem:
+            self.recording_problem = ("Recording stopped, because its file couldn't be written: {error}", {"error": problem})
+            self.activity.event(self.recording_problem[0], "bad", **self.recording_problem[1])
         seconds = time.monotonic() - recording["started"]
         self.last_summary = {
-            "file": str(recording["path"]), "rows": recording["rows"], "seconds": seconds,
+            "file": str(recording["path"]), "name": recording["path"].name, "rows": recording["rows"], "seconds": seconds, "problem": problem,
             "top_speed": recording["highest"].get(0x0D), "top_rpm": recording["highest"].get(0x0C),
             "top_coolant": recording["highest"].get(0x05),
             "average_speed": recording["speed_total"] / recording["speed_rows"] if recording["speed_rows"] else None}
-        self.recording = None
 
     def recording_status(self, lang=None):
         clock = lambda seconds: f"{int(seconds // 60)}:{int(seconds % 60):02d}"
@@ -2370,14 +2903,16 @@ class DashboardApp:
         if not summary:
             return {"on": False, "lines": []}
         shown = lambda value, unit: "-" if value is None else f"{round(value)} {t(unit, lang)}"
-        return {"on": False, "lines": [
+        problem = summary["problem"]
+        return {"on": False, "name": summary["name"], "lines": [
+            *([t("Recording stopped, because its file couldn't be written: {error}", lang, error=problem)] if problem else []),
             t("Saved log: {path}", lang, path=summary["file"]),
             f"{t('Time recorded', lang)}: {clock(summary['seconds'])}",
             f"{t('Rows recorded', lang)}: {summary['rows']}",
             f"{t('Top speed', lang)}: {shown(summary['top_speed'], 'km/h')}",
             f"{t('Average speed', lang)}: {shown(summary['average_speed'], 'km/h')}",
             f"{t('Highest engine RPM', lang)}: {shown(summary['top_rpm'], 'rpm')}",
-            f"{t('Highest coolant temp', lang)}: {shown(summary['top_coolant'], 'C')}"]}
+            f"{t('Highest coolant temp', lang)}: {shown(summary['top_coolant'], '°C')}"]}
 
     async def session(self, elm, _):
         self.link = elm
@@ -2385,9 +2920,13 @@ class DashboardApp:
         self.connections += 1
         self.reader = None
         self.charging_since = self.charging_kind = None
-        self.message = ("Connected. Reading everything from the car, this takes about 20 seconds ...", {})
+        self.message = (READING_COPY if self.copy else READING_CAR, {})
         elm.transport.activity = self.activity
         snapshot = await read_snapshot(elm)
+        elm.vehicle = elm.vehicle or snapshot["vehicle"]
+        car = (elm.demo, garage.car_key(elm.vehicle))
+        if car != self.moments_of:
+            self.moments, self.moments_of, self.last_summary = [], car, None
         self.stats = car_analysis.DriveStats()
         self.previous = {}
         if not self.args.demo and not elm.demo:
@@ -2399,6 +2938,7 @@ class DashboardApp:
             self.refresh_followup(elm, snapshot)
         self.recent.clear()
         self.moment, self.known_trouble = None, None
+        self.recording_declined, self.recording_problem = False, None
         self.scan, self.identity_items = self.previous.get("scan"), None
         self.explorer = self.previous.get("explorer")
         elm.explorer = self.explorer
@@ -2415,9 +2955,13 @@ class DashboardApp:
             while self.args.samples is None or count < self.args.samples:
                 await self.run_waiting_jobs(elm)
                 await self.reader.step()
+                if self.reader.quiet_seconds() > SLOW_STALE_SECONDS and not elm.busy_modules():
+                    raise OBDError(CAR_SILENT)
+                self.stay_awake()
                 self.stats.update(self.reader.values, self.reader.read_at, time.monotonic())
                 self.watch_moment(elm)
                 self.track_charging()
+                self.record_by_itself()
                 self.record_row()
                 self.track_drive(elm, self.snapshot)
                 if refreshing is None and time.monotonic() - last_refresh >= REFRESH_SECONDS:
@@ -2433,9 +2977,11 @@ class DashboardApp:
         finally:
             self.save_moment(elm)
             self.save_drive(elm, self.snapshot)
+            self.save_late_identity(elm)
             self.drive = None
             self.stop_recording()
             self.elm = self.link = None
+            self.stay_awake()
             set_car_make(None)
             self.fail_waiting_jobs()
 
@@ -2464,7 +3010,14 @@ class DashboardApp:
                 await elm.close()
                 raise
         else:
-            await connect_and_run(self.args, self.session, self.adapter_found)
+            chosen = self.chosen_adapter or {}
+            args = SimpleNamespace(**{**vars(self.args), "address": getattr(self.args, "address", None) or chosen.get("address")})
+            try:
+                await connect_and_run(args, self.session, self.adapter_found)
+            except OBDError as error:
+                if error.text == ADAPTER_NOT_FOUND and chosen and args.address == chosen["address"]:
+                    raise OBDError("{name} wasn't found. Check it is plugged in, the ignition is ON, and no phone is connected to it.", name=chosen["name"]) from None
+                raise
 
     async def run(self):
         while True:
@@ -2473,7 +3026,7 @@ class DashboardApp:
                 self.connect_again.clear()
                 await self.connect_again.wait()
                 continue
-            self.skip_wait = False
+            self.skip_wait = self.switching = False
             self.connecting = asyncio.create_task(self.connect())
             try:
                 await self.connecting
@@ -2487,7 +3040,7 @@ class DashboardApp:
             except Exception as error:
                 self.snapshot = self.reader = self.link = self.elm = None
                 self.fail_waiting_jobs()
-                if not (isinstance(error, OBDError) and error.text in (CAR_SILENT, BUS_PROBLEM, ADAPTER_RESTARTED)):
+                if not (isinstance(error, OBDError) and error.text in (CAR_SILENT, BUS_PROBLEM, OTHER_PROTOCOL, ADAPTER_RESTARTED)):
                     self.adapter = None
                 if isinstance(error, OBDError):
                     self.message = (error.text, error.values)
@@ -2660,10 +3213,10 @@ def save_report(prefix, text, demo=False):
 
 async def run_scan(elm, _):
     await check_battery(elm)
-    print(t("Asking each possible module, this takes about a minute ..."), flush=True)
+    print(t("Asking each possible module, this takes a minute or two ..."), flush=True)
     modules = await car_modules.scan_modules(elm, on_progress=show_progress)
     elm.last_scan = modules
-    garage.remember(elm.vehicle, "modules", {"modules": modules})
+    remember_result(elm, "modules", {"modules": modules})
     report = car_modules.format_scan(modules, describe_dtc)
     print(report)
     save_report("modules", report, elm.demo)
@@ -2671,7 +3224,9 @@ async def run_scan(elm, _):
 
 async def run_identity_items(elm, _):
     """Read every standard identity item each computer will share. It changes nothing and needs no unlocking."""
-    headers = [header for header in known_modules(elm.vehicle) if re.fullmatch(r"7E[89A-F]", header)] or ["7E8"]
+    await check_battery(elm)
+    engine = car_address.ENGINE_LONG if elm.long_addresses else car_address.ENGINE
+    headers = [header for header in known_modules(elm.vehicle) if car_address.is_standard(header)] or [engine]
     print(t("Asking each computer for every identity item it will share, about a minute each ...", ), flush=True)
     found = await car_modules.read_identity_items(elm, headers, on_progress=show_progress)
     elm.identity_items = found
@@ -2691,10 +3246,11 @@ def vehicle_make_and_year(elm):
 
 async def run_explore(elm, _, deep=False):
     """Find which computers answer and what each will share. It only reads, so nothing on the car can change."""
+    await check_battery(elm)
     make, year = vehicle_make_and_year(elm)
-    found = await car_explorer.explore(elm, make, year, deep, say=lambda text: print(text, flush=True))
+    found = await car_explorer.explore(elm, make, year, deep, say=lambda text: print(text, flush=True), on_progress=show_progress)
     elm.explorer = found
-    if not elm.demo:
+    if elm.is_saved():
         garage.remember_explorer(elm.vehicle, found)
     report = car_explorer.report(found)
     print("\n" + report)
@@ -2713,7 +3269,8 @@ async def run_explore_again(elm, _):
         last = garage.load_car(garage.car_key(elm.vehicle or {})).get("explorer")
     if not last or not last.get("modules"):
         raise OBDError("Map the car's computers first, then read again to compare.")
-    found = await car_explorer.read_again(elm, last)
+    await check_battery(elm)
+    found = await car_explorer.read_again(elm, last, show_progress)
     asked = [item for module in found["modules"] for item in module["items"]]
     missed = sum(bool(item.get("missed")) for item in asked)
     if asked and missed == len(asked):
@@ -2724,19 +3281,21 @@ async def run_explore_again(elm, _):
         print(t("Items that got no answer this time, so they keep their last value: {count}", count=missed))
     for header, item in changed:
         print(f"  {header} {item['request']}: {item['before']} -> {item['raw']}")
-    elm.explorer = {**last, "time": found["time"], "modules": [
+    elm.explorer = {**last, "time": found["time"], "compared": found["compared"], "modules": [
         {**module, "items": [next((new for new in fresh["items"] if new["request"] == item["request"]), item) for item in module["items"]]}
         for module, fresh in zip(last["modules"], found["modules"])]}
-    if not elm.demo:
+    if elm.is_saved():
         garage.remember_explorer(elm.vehicle, elm.explorer)
 
 
 async def run_profile(elm, args):
+    if elm.long_addresses:
+        raise OBDError("Car profiles are written for 11-bit addresses, and this car uses 29-bit ones, so a profile can't be read on it.")
     await check_battery(elm)
     profile = car_modules.load_profile(args.name, args.year)
     print(t("Reading profile {name}, this can take a few minutes ...", name=args.name), flush=True)
     values, answered, tried = await car_modules.read_profile(elm, profile, args.year, show_progress)
-    garage.remember(elm.vehicle, "profile", {"name": args.name, "year": args.year, "values": values})
+    remember_result(elm, "profile", {"name": args.name, "year": args.year, "values": values})
     report = car_modules.format_profile(values, answered, tried)
     print(report)
     save_report("profile", report, elm.demo)
@@ -2788,45 +3347,128 @@ async def run_clear(elm, args):
     if answer.strip() != "CLEAR":
         print(t("Cancelled, nothing was changed."))
         return
-    if await elm.request(0x04):
-        print(t("Codes cleared."))
-    else:
+    holding = {header for found in codes.values() for header, listed in found.items() if listed}
+    known, engine = set(known_modules(elm.vehicle)), car_address.ENGINE_LONG if elm.long_addresses else car_address.ENGINE
+    confirmed = set(await elm.request(0x04))
+    if not confirmed or (holding | known & {engine}) - confirmed:
         raise OBDError("The car did not confirm the clear. Run `codes` to check.")
+    print(t("Codes cleared."))
+    unsure = known - confirmed - set(codes["Stored"])
+    if unsure:
+        print(t("No answer from {modules}, before or after the clear, so any codes there may still be stored.", modules=", ".join(sorted(unsure))))
 
 
-async def connect_and_run(args, handler, on_adapter=None):
+ADAPTER_NOT_FOUND = "Adapter not found. Check it is plugged in, the ignition is ON, and no phone is connected to it."
+BLUETOOTH_OFF = "Bluetooth is turned off or unavailable. Turn it on in Windows settings and try again."
+ADAPTER_ADDRESS = re.compile(r"([0-9A-F]{2}:){5}[0-9A-F]{2}")
+ADAPTER_SCAN_SECONDS = 8
+WIFI_WAIT_SECONDS = 10
+
+
+def saved_adapter():
+    """The adapter chosen in the app, as {address, name}, or None to look for any."""
+    chosen = settings.load().get("adapter")
+    address = str(chosen.get("address")) if isinstance(chosen, dict) else ""
+    return chosen if (ADAPTER_ADDRESS.fullmatch(address) or wifi_address(address)) and chosen.get("name") else None
+
+
+def wifi_address(address):
+    """Split the address of a Wi-Fi adapter into (host, port). None for anything else, and for any address out on the internet."""
+    host, _, port = address.partition(":")
+    try:
+        nearby = ipaddress.IPv4Address(host).is_private
+    except ValueError:
+        return None
+    return (host, int(port)) if nearby and port.isascii() and port.isdigit() and 0 < int(port) < 65536 else None
+
+
+def looks_like_adapter(name):
+    return any(hint in (name or "").upper() for hint in ADAPTER_NAME_HINTS)
+
+
+async def nearby_adapters():
+    """List the Bluetooth LE devices in range that give a name, with likely adapters first and then the strongest signal."""
+    from bleak import BleakScanner
+    from bleak.exc import BleakBluetoothNotAvailableError
+
+    try:
+        found = await BleakScanner.discover(timeout=ADAPTER_SCAN_SECONDS, return_adv=True)
+    except BleakBluetoothNotAvailableError:
+        raise OBDError(BLUETOOTH_OFF) from None
+    devices = [{"address": device.address, "name": device.name or heard.local_name, "signal": heard.rssi} for device, heard in found.values()]
+    named = [{**device, "likely": looks_like_adapter(device["name"])} for device in devices if device["name"]]
+    return sorted(named, key=lambda device: (not device["likely"], -device["signal"]))
+
+
+def serial_pairs(services):
+    """The (write, notify) characteristics that can carry an adapter's text, in the order worth trying. Only known services count."""
+    pairs = []
+    for prefix in SERIAL_SERVICES:
+        for service in services:
+            if service.uuid.lower().startswith(prefix):
+                writes = [char for char in service.characteristics if {"write", "write-without-response"} & set(char.properties)]
+                pairs += [(write, notify) for notify in service.characteristics if "notify" in notify.properties for write in writes]
+    return pairs
+
+
+async def answering_transport(client, pairs):
+    """Open the pair the adapter answers on. Some adapters offer several, and list ones that ignore what's sent to them."""
+    for write_char, notify_char in pairs:
+        transport = BleTransport(client, write_char, notify_char)
+        if len(pairs) == 1:
+            await client.start_notify(notify_char, transport.on_data)
+            return transport
+        with contextlib.suppress(Exception):
+            await client.start_notify(notify_char, transport.on_data)
+            if await transport.send("ATI", 3):
+                return transport
+        with contextlib.suppress(Exception):
+            await client.stop_notify(notify_char)
+    raise OBDError(ADAPTER_SILENT)
+
+
+@contextlib.asynccontextmanager
+async def open_wifi_adapter(address):
+    host, port = wifi_address(address)
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), WIFI_WAIT_SECONDS)
+    except (OSError, asyncio.TimeoutError):
+        raise OBDError("No Wi-Fi adapter answered at {address}. Connect this laptop to the adapter's own Wi-Fi network, then try again.", address=address) from None
+    transport = WifiTransport(reader, writer)
+    try:
+        yield transport, "Wi-Fi", address
+    finally:
+        await transport.close()
+
+
+@contextlib.asynccontextmanager
+async def open_bluetooth_adapter(address):
     from bleak import BleakClient, BleakScanner
     from bleak.exc import BleakBluetoothNotAvailableError
 
-    print(t("Looking for the adapter ..."), flush=True)
     try:
-        if args.address:
-            device = await BleakScanner.find_device_by_address(args.address, timeout=20)
+        if address:
+            device = await BleakScanner.find_device_by_address(address, timeout=20)
         else:
-            device = await BleakScanner.find_device_by_filter(
-                lambda d, ad: any(hint in (d.name or ad.local_name or "").upper() for hint in ADAPTER_NAME_HINTS),
-                timeout=20)
+            device = await BleakScanner.find_device_by_filter(lambda d, ad: looks_like_adapter(d.name or ad.local_name), timeout=20)
     except BleakBluetoothNotAvailableError:
-        raise OBDError("Bluetooth is turned off or unavailable. Turn it on in Windows settings and try again.") from None
+        raise OBDError(BLUETOOTH_OFF) from None
     if device is None:
-        raise OBDError("Adapter not found. Check it is plugged in, the ignition is ON, and no phone is connected to it.")
+        raise OBDError(ADAPTER_NOT_FOUND)
     async with BleakClient(device, timeout=30) as client:
-        write_char = notify_char = None
-        for service in client.services:
-            if service.uuid.startswith(SERVICE_PREFIX):
-                for char in service.characteristics:
-                    if "notify" in char.properties and notify_char is None:
-                        notify_char = char
-                    if {"write", "write-without-response"} & set(char.properties) and write_char is None:
-                        write_char = char
-        if write_char is None or notify_char is None:
-            raise OBDError("This adapter does not have the expected BLE serial service (FFF0).")
+        pairs = serial_pairs(client.services)
+        if not pairs:
+            raise OBDError("This device doesn't offer a Bluetooth LE service that Fahis knows from ELM327 adapters.")
+        yield await answering_transport(client, pairs), device.name, device.address
 
-        transport = BleTransport(client, write_char, notify_char)
-        await client.start_notify(notify_char, transport.on_data)
+
+async def connect_and_run(args, handler, on_adapter=None):
+    print(t("Looking for the adapter ..."), flush=True)
+    open_adapter = open_wifi_adapter if wifi_address(args.address or "") else open_bluetooth_adapter
+    async with open_adapter(args.address) as (transport, name, address):
         elm = ELM(transport)
-        elm.device_name = device.name
-        elm.device_address = device.address
+        elm.device_name = name
+        elm.device_address = address
         if on_adapter:
             on_adapter(elm)
         if handler is not run_battery:
@@ -2864,8 +3506,8 @@ def main():
     if chosen in i18n.LANGUAGES:
         i18n.save_language(chosen)
 
-    parser = argparse.ArgumentParser(description=t("Read fault codes and live data from a car through a Bluetooth LE ELM327 adapter. Only the clear command changes anything in the car, and it asks first."))
-    parser.add_argument("--address", help=t("adapter's Bluetooth address (default: find one named OBD or ELM)"))
+    parser = argparse.ArgumentParser(description=t("Read fault codes and live data from a car through an ELM327 adapter, over Bluetooth LE or Wi-Fi. Only the clear command changes anything in the car, and it asks first."))
+    parser.add_argument("--address", help=t("adapter's Bluetooth address, or IP address and port for Wi-Fi (default: look for a Bluetooth LE adapter by name)"))
     parser.add_argument("--lang", choices=i18n.LANGUAGES, help=t("language: en or ar, remembered for next time"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("info", help=t("adapter, voltage, check engine light, self-tests")).set_defaults(handler=run_info)
@@ -2914,6 +3556,7 @@ def main():
                 print(t("Downloading profile {name} from OBDb ...", name=args.name), flush=True)
                 car_modules.download_profile(args.name)
             car_modules.load_profile(args.name, args.year)
+        args.address = args.address or (saved_adapter() or {}).get("address")
         asyncio.run(connect_and_run(args, args.handler))
     except KeyboardInterrupt:
         print("\n" + t("Stopped."))

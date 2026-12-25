@@ -8,6 +8,7 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
+import car_address
 from dtc_codes import dtc_name
 from i18n import t
 from paths import DATA_HOME
@@ -20,6 +21,7 @@ OBDB_API = "https://api.github.com/repos/OBDb/{repo}/contents/signalsets/v3"
 OBDB_RAW = "https://raw.githubusercontent.com/OBDb/{repo}/HEAD/signalsets/v3/{file}"
 
 READ_ONLY_SERVICES = {"18", "19", "21", "22"}
+REPEATED_BYTES = {"19": 1, "21": 1, "22": 2}
 
 UNSUPPORTED_SETTINGS = {"din", "dout", "eax", "tst", "pri", "proto", "baud", "init"}
 
@@ -54,7 +56,7 @@ async def read_identity_items(elm, headers, on_progress=None):
     total = sum(len(group) for group in groups)
     try:
         for header in headers:
-            request_id, values, answered, asked = f"{int(header, 16) - 8:03X}", found.setdefault(header, []), False, 0
+            request_id, values, answered, asked = car_address.request_address(header), found.setdefault(header, []), False, 0
             for standard, group in zip((True, False, False), groups):
                 if not standard and not answered:
                     break
@@ -107,8 +109,6 @@ TRY_AGAIN = {0x21: 0.2, 0x78: 1, 0x94: 1}
 STATUS_DETAILS = ((0x80, "Asking for the warning light"), (0x02, "Failed on this drive"),
                   (0x40, "Test not finished on this drive"), (0x10, "Test not finished since codes were cleared"))
 
-SCAN_IDS = [i for i in range(0x700, 0x7E8) if i & 0x0F <= 7]
-
 LIKELY_MODULES = {
     "770": "Body control (doors, belts, lights)",
     "7B3": "Climate control",
@@ -117,6 +117,8 @@ LIKELY_MODULES = {
     "7D4": "Power steering",
     "7E0": "Engine",
     "7E1": "Transmission",
+    "18DA10F1": "Engine",
+    "18DA18F1": "Transmission",
 }
 
 UNITS = {
@@ -251,7 +253,7 @@ def usable_command(command, year=None):
     hdr = command.get("hdr", "")
     if not re.fullmatch(r"[0-7][0-9A-Fa-f]{2}", hdr) or hdr == "7DF":
         return None
-    rax = command.get("rax") or f"{int(hdr, 16) + 8:03X}"
+    rax = command.get("rax") or car_address.reply_address(hdr)
     cmd = command.get("cmd")
     if not re.fullmatch(r"[0-7][0-9A-Fa-f]{2}", rax) or not isinstance(cmd, dict) or len(cmd) != 1:
         return None
@@ -327,9 +329,10 @@ def decode_standard(pid, data):
     flags = [s for s in command["signals"] if s.get("hidden") and s["id"].endswith("_SUP")]
     if flags and not any(decode_signal(s["fmt"], data) for s in flags):
         return []
+    absent = {flag["id"].removesuffix("_SUP") for flag in flags if not decode_signal(flag["fmt"], data)}
     results = []
     for signal in command["signals"]:
-        if signal.get("hidden"):
+        if signal.get("hidden") or signal["id"] in absent:
             continue
         value = decode_signal(signal["fmt"], data)
         if value is not None:
@@ -400,14 +403,14 @@ def decode_kwp_codes(payload):
     return codes
 
 
-async def scan_modules(elm, ids=SCAN_IDS, on_progress=None):
+async def scan_modules(elm, addresses=None, on_progress=None):
     """Ask each possible module for its codes. A refusal still shows that the module exists."""
-    found = []
+    found, addresses = [], addresses or car_address.every_request_address(elm.long_addresses)
     try:
-        for index, number in enumerate(ids):
+        for index, hdr in enumerate(addresses):
             if on_progress:
-                on_progress(index + 1, len(ids))
-            hdr, rax = f"{number:03X}", f"{number + 8:03X}"
+                on_progress(index + 1, len(addresses))
+            rax = car_address.reply_address(hdr)
             reply = await elm.module_request(hdr, rax, UDS_READ_CODES, wait=1)
             if reply is None:
                 continue
@@ -419,8 +422,10 @@ async def scan_modules(elm, ids=SCAN_IDS, on_progress=None):
                 module["codes"] = decode_uds_codes(reply)
             else:
                 older = await elm.module_request(hdr, rax, KWP_READ_CODES, wait=1)
+                if older is not None and not getattr(older, "complete", True):
+                    older = await elm.module_request(hdr, rax, KWP_READ_CODES, fc=True, wait=2) or older
                 if older is not None and older[0] == 0x58:
-                    module["codes"] = decode_kwp_codes(older)
+                    module["codes"], module["complete"] = decode_kwp_codes(older), getattr(older, "complete", True)
                 else:
                     module["read_codes"] = False
                     module["refusal"] = refusal_reason(reply)
@@ -482,7 +487,7 @@ async def read_ecu_details(elm, headers):
     try:
         for header in headers:
             found = details.setdefault(header, [])
-            request_id = f"{int(header, 16) - 8:03X}"
+            request_id = car_address.request_address(header)
             silent = 0
             for request, label in ECU_DETAILS:
                 reply = await elm.module_request(request_id, header, request, keep_address=True)

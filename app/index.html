@@ -27,6 +27,9 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
   [hidden] { display: none !important; }
+  .starting .shell { visibility: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  p, li { overflow-wrap: anywhere; }
   .shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 100vh; }
   nav { border-inline-end: 1px solid var(--line); padding: 0 0 16px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
   .nav-group { color: var(--muted); font-size: 12px; font-weight: 600; padding: 18px 20px 6px; }
@@ -37,6 +40,7 @@
   nav a[aria-current="page"] svg { color: inherit; }
   nav a:hover { background: var(--select); }
   nav a[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+  nav a[aria-current="page"]:focus-visible { outline-color: var(--on-primary); }
   main { max-width: 1480px; width: 100%; min-width: 0; }
   header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; padding: 12px 24px; min-height: 65px; position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
   h1 { font-size: 24px; font-weight: 650; margin: 0; }
@@ -69,7 +73,7 @@
   .tile svg { display: block; width: 100%; height: 36px; margin-top: 6px; }
   .tile polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
   .columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
-  .tile .number { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .tile .number { display: flex; align-items: baseline; }
   .tile .unit { white-space: nowrap; unicode-bidi: isolate; }
   section { overflow-x: auto; border-bottom: 1px solid var(--line); }
   table { width: 100%; border-collapse: collapse; }
@@ -99,11 +103,13 @@
   code { font: 13px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--panel); border: 1px solid var(--line); padding: 2px 6px; overflow-wrap: anywhere; unicode-bidi: isolate; }
   .small { padding: 2px 8px; font-size: 13px; }
   .job { border: 1px solid var(--line); padding: 10px 12px; margin-top: 10px; }
-  .job-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+  .job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 32px; }
+  .job-head strong { margin-inline-end: auto; }
   .badge { font-size: 13px; font-weight: 600; }
   .badge.running, .badge.queued { color: var(--accent); }
   .badge.done { color: var(--good); }
   .badge.failed { color: var(--bad); }
+  .badge.stopped { color: var(--muted); }
   pre { background: var(--panel); border: 1px solid var(--line); padding: 10px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, "Cascadia Mono", "Segoe UI", monospace; max-height: 480px; overflow-y: auto; }
   .catalog-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
   .catalog-tools input { flex: 1 1 220px; }
@@ -122,7 +128,7 @@
   .graph svg { display: block; width: 100%; height: 110px; margin-top: 6px; background: var(--panel); }
   .graph polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
   .link { background: var(--bad); color: var(--on-bad); border: 0; padding: 1px 8px; font-weight: 650; unicode-bidi: isolate; direction: ltr; }
-  #lookup-form input { flex: 0 1 180px; text-transform: uppercase; }
+  #lookup-form input { flex: 0 1 360px; }
   #lookup-result h3 { margin: 0 0 6px; font-size: 18px; }
   #lookup-result h4 { margin: 20px 0 6px; font-size: 15px; }
   #lookup-result > p, #lookup-result li { max-width: 75ch; }
@@ -131,7 +137,6 @@
   #lookup-result details.repair summary { cursor: pointer; font-weight: 600; }
   #lookup-result details.repair .dim { margin: 4px 0; }
   .tag { display: inline-block; font-size: 13px; border: 1px solid var(--line); padding: 2px 10px; margin: 4px 0 0; margin-inline-end: 6px; }
-  .report-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
   #action-error { color: var(--bad); font-weight: 600; margin: 0; padding: 12px 24px; border-bottom: 1px solid var(--line); }
   .garage { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
   .car-card { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; text-align: start; padding: 20px 24px; }
@@ -158,6 +163,7 @@
   .stat-tiles .pill { margin-top: 4px; }
   .fault { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); }
   .fault:first-of-type { border-top: 0; }
+  .fault > span:nth-child(2) { overflow-wrap: anywhere; }
   .fault .sub { grid-column: 2 / -1; color: var(--muted); font-size: 13px; }
   .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .section-head h2 { margin: 0; }
@@ -204,7 +210,8 @@
   .home-card span { color: var(--muted); }
   #copy-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; }
   .copy-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
-  .copy-row b { display: block; }
+  .copy-row > :first-child { min-width: 0; }
+  .copy-row b { display: block; overflow-wrap: anywhere; }
   .home-links { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .clear-box { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
   .clear-box summary { color: var(--bad); font-weight: 600; }
@@ -224,6 +231,7 @@
   .explain-steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px; }
   .item-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14px; }
   .item-row .code, .item-row .raw { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
+  .item-row > :nth-child(2), #device .val { overflow-wrap: anywhere; }
   .item-row .raw { color: var(--muted); font: 12px Consolas, "Cascadia Mono", monospace; }
   .item-row.changed { background: var(--changed); }
   .explorer-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
@@ -275,7 +283,6 @@
   .section-head:has(+ [hidden]) { margin-bottom: 0; }
   #lookup-result > div { margin-top: 8px; }
   #graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px 24px; }
-  #graphs > :empty { display: none; }
   .graph { border-top: 0; padding: 0; }
   .section-head .dim { flex: 1; text-align: end; font-variant-numeric: tabular-nums; }
   #status { font-variant-numeric: tabular-nums; }
@@ -290,8 +297,8 @@
   ::selection { background: var(--primary); color: var(--on-primary); }
   html { scrollbar-gutter: stable; scrollbar-color: var(--muted) var(--bg); accent-color: var(--accent); caret-color: var(--accent); }
   nav, pre, #log-lines { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-  #theme-toggle { padding: 8px; }
-  #theme-toggle svg { width: 21px; height: 21px; }
+  #theme-toggle, #sound-toggle { padding: 8px; }
+  #theme-toggle svg, #sound-toggle svg { width: 21px; height: 21px; }
   header .brand { display: none; align-items: center; gap: 10px; font-size: 22px; font-weight: 650; }
   header .brand svg { width: 40px; height: 40px; }
   body.at-home header .brand { display: flex; }
@@ -309,12 +316,16 @@
   body[data-page="overview"] a.alert, body[data-page="faults"] a.alert { display: none; }
   .link { display: inline-flex; align-items: center; min-height: 26px; }
   .link:hover:not(:disabled) { filter: brightness(1.12); }
+  .link.quiet { background: var(--select); color: var(--text); }
   a.system-tag { min-height: 28px; }
   .small { min-height: 32px; }
   .test-group summary::before { content: ""; border-block: 5px solid transparent; border-inline-start: 8px solid var(--accent); }
   .test-group[open] summary::before { rotate: 90deg; }
   [dir="rtl"] .test-group[open] summary::before { rotate: -90deg; }
   .test-group summary.good { color: var(--good); }
+  .guide p { margin: 2px 0 8px 18px; }
+  [dir="rtl"] .guide p { margin: 2px 18px 8px 0; }
+  .guide summary .pill { margin-inline-start: auto; }
   .module-name:not(:first-child) { margin-top: 10px; }
   .test-group summary, .clear-box summary, #lookup-result details.repair summary { padding-block: 6px; }
   .car-entry { margin: 0; border-top: 1px solid var(--line); }
@@ -327,9 +338,12 @@
   .tiles, .system-grid, .ecu-grid, .columns, .home-grid, .home-links, .garage, #cars > .stat-tiles { display: grid; gap: 1px; overflow: hidden; border-bottom: 1px solid var(--line); }
   :is(.tiles, .system-grid, .ecu-grid, .columns, .home-grid, .home-links, .garage, #cars > .stat-tiles) > * { border: 0; box-shadow: 0 0 0 1px var(--line); }
   :is(.system-card, .home-card, .car-card, .home-links .button, nav a):focus-visible { outline-offset: -4px; }
-  .page > .notice, #demo-banner, #copy-banner { margin: 0; border-width: 0 0 1px; padding: 10px 24px; }
+  .page > .notice, #recording-view > .notice, #demo-banner, #copy-banner { margin: 0; border-width: 0 0 1px; padding: 10px 24px; }
   section .intro { padding: 0; border: 0; }
   .health.attention .health-title svg { background: var(--bad); color: var(--on-bad); }
+  .health.unread .health-title svg { background: var(--warn-bg); color: var(--warn-text); }
+  .health p { margin: 0; }
+  header > .alert { flex: 1 0 100%; margin: 0; border: 1px solid var(--bad-line); }
   .health-facts > div { padding-inline: 16px; border-inline-start: 1px solid var(--line); }
   .home-links .button { padding: 16px 24px; }
   .home-links .button:hover { background: var(--select); }
@@ -343,6 +357,36 @@
   #explorer-map > p, #cars > p { margin: 0; padding: 16px 24px; }
   #cars > button { margin: 16px 24px 0; }
   .tile polyline, .graph polyline { stroke-linejoin: miter; }
+  .switch { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; min-height: 32px; }
+  .switch input { width: 20px; height: 20px; margin: 0; flex: none; }
+  .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .saved-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .saved-row:first-child { border-top: 0; }
+  .saved-row b { font-variant-numeric: tabular-nums; }
+  .saved-row .chips { margin-top: 6px; align-items: center; }
+  .plots { display: grid; gap: 18px; touch-action: pan-y; user-select: none; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+  .panel-head b { font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
+  .panel-head button { margin-inline-start: auto; }
+  .plot { display: block; width: 100%; cursor: crosshair; direction: ltr; }
+  .plot text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .plot .grid { stroke: var(--line); shape-rendering: crispEdges; }
+  .plot .trace { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .plot .cursor { stroke: var(--text); shape-rendering: crispEdges; }
+  .plot .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .plot .mark { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .plot .chosen { fill: var(--accent); opacity: .2; }
+  .scrub { display: block; height: 24px; padding: 0; border: 0; background: none; direction: ltr; }
+  .timeline-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  #adapter-picker { margin-top: 14px; }
+  #report-view .section-head { margin: 20px 0 0; }
+  #print-head { display: none; }
+  .visit-graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px 32px; }
+  .visit-graphs h3 { grid-column: 1 / -1; font-size: 15px; font-weight: 600; margin: 8px 0 0; }
+  .visit-graphs h3 + .needs { grid-column: 1 / -1; margin: -14px 0 0; }
+  .visit-graphs .plot { cursor: default; }
+  .visit-graphs .plot .dot { stroke-width: 2; }
+  .visit-graphs .plot .dot.on { fill: var(--text); }
   @media (max-width: 1180px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 1000px) {
     .system-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -352,6 +396,18 @@
   }
   @media (max-width: 480px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media print {
+    @page { margin: 14mm; }
+    html { scrollbar-gutter: auto; }
+    .shell { display: block; }
+    nav, header, footer, #alerts, #demo-banner, #copy-banner, #skip-link, button, .button, .fault-tags, #reports-list, #check-note, #page-reports .intro { display: none !important; }
+    #print-head:not(:empty) { display: block; font-weight: 600; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+    .intro { padding: 12px 0; }
+    section { padding: 12px 0; overflow: visible; border: 0; }
+    pre { max-height: none; overflow: visible; border: 0; padding: 0; background: none; }
+    .finding-row, .fault, .row { break-inside: avoid; }
+    .pill { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  }
   footer { color: var(--muted); font-size: 13px; padding: 16px 24px 24px; }
   footer span { display: block; }
   @media (max-width: 760px) {
@@ -363,7 +419,7 @@
     .header-end { gap: 8px; }
     #status .long { display: none; }
     #status .short { display: inline; }
-    section, .tile, .intro, .page > .notice, #demo-banner, #copy-banner, .alert, .car-top, .car-card, .system-card, .home-card, footer { padding-inline: 16px; }
+    section, .tile, .intro, .page > .notice, #recording-view > .notice, #demo-banner, #copy-banner, .alert, .car-top, .car-card, .system-card, .home-card, footer { padding-inline: 16px; }
     #demo-banner, .alert { padding-block: 6px; font-size: 13px; }
     .home-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .home-links .button { padding: 14px 16px; }
@@ -383,7 +439,7 @@
 <body>
 <button id="skip-link" type="button" data-i18n="Skip to content">Skip to content</button>
 <div class="shell">
-  <nav aria-label="Pages">
+  <nav aria-label="Pages" data-i18n-label="Pages">
     <div class="brand">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx=".75" fill="#17201f"/><path d="M8 4h6v6H8zM10 6v2h2V6zM12 10h2v4H2V9h2v3h8z" fill="#c9a24d" fill-rule="evenodd"/><path d="M10 1h2v2h-2z" fill="#f3efe4"/></svg>
       <span data-i18n="Fahis">Fahis</span>
@@ -404,6 +460,7 @@
     <a href="#/check" data-page="check"><span data-icon="page_check"></span><span data-i18n="Used-car check">Used-car check</span></a>
     <a href="#/log" data-page="log"><span data-icon="page_log"></span><span data-i18n="Live log">Live log</span></a>
     <div class="nav-group" data-i18n="Library">Library</div>
+    <a href="#/recordings" data-page="recordings"><span data-icon="page_recordings"></span><span data-i18n="Recordings">Recordings</span></a>
     <a href="#/saved" data-page="saved"><span data-icon="page_saved"></span><span data-i18n="Saved cars">Saved cars</span></a>
     <a href="#/cars" data-page="cars"><span data-icon="page_cars"></span><span data-i18n="Supported cars">Supported cars</span></a>
   </nav>
@@ -413,17 +470,19 @@
       <div class="header-end">
         <span id="status" data-i18n="Connecting ...">Connecting ...</span>
         <button id="link-button" type="button" class="danger" hidden></button>
+        <button id="sound-toggle" type="button"></button>
         <button id="theme-toggle" type="button"></button>
         <button id="lang-toggle" type="button">العربية</button>
       </div>
+      <p id="link-error" class="alert" role="alert" hidden></p>
     </header>
     <div id="demo-banner" hidden data-i18n="Demo mode: this is simulated data, not your car.">Demo mode: this is simulated data, not your car.</div>
     <div id="copy-banner" class="notice" role="status" hidden>
       <span id="copy-text"></span>
       <button id="copy-close" type="button" data-i18n="Close car copy">Close car copy</button>
     </div>
-    <div id="alerts" role="status"></div>
-    <div id="link-error" class="alert" role="alert" hidden></div>
+    <div id="alerts"></div>
+    <div id="alerts-spoken" class="sr-only" role="status"></div>
     <section id="unplug" class="unplug" role="status" hidden>
       <span class="unplug-mark" data-icon="safe"></span>
       <div>
@@ -433,16 +492,31 @@
       <button id="connect-button" type="button" class="primary" data-i18n="Connect again">Connect again</button>
     </section>
     <section id="waiting" hidden>
-      <h2 data-i18n="Not connected to a car">Not connected to a car</h2>
+      <h2 id="waiting-title"></h2>
       <p id="waiting-message" class="dim"></p>
-      <ol>
-        <li data-i18n="Plug the adapter into the car's OBD-II port.">Plug the adapter into the car's OBD-II port.</li>
-        <li data-i18n="Start the engine, or turn the ignition ON.">Start the engine, or turn the ignition ON.</li>
-        <li data-i18n="Turn off Bluetooth on any phone that has connected to the adapter.">Turn off Bluetooth on any phone that has connected to the adapter.</li>
-      </ol>
-      <p class="dim" data-i18n="Fahis keeps trying, and connects by itself once the car answers.">Fahis keeps trying, and connects by itself once the car answers.</p>
+      <div id="waiting-steps">
+        <ol>
+          <li data-i18n="Plug the adapter into the car's OBD-II port.">Plug the adapter into the car's OBD-II port.</li>
+          <li data-i18n="Start the engine, or turn the ignition ON.">Start the engine, or turn the ignition ON.</li>
+          <li data-i18n="Turn off Bluetooth on any phone that has connected to the adapter.">Turn off Bluetooth on any phone that has connected to the adapter.</li>
+        </ol>
+        <p class="dim" data-i18n="Fahis keeps trying, and connects by itself once the car answers.">Fahis keeps trying, and connects by itself once the car answers.</p>
+        <p id="adapter-chosen" hidden><span id="adapter-chosen-text"></span> <button id="adapter-any" type="button" class="small" data-i18n="Look for any adapter">Look for any adapter</button></p>
+        <details id="adapter-picker" class="test-group">
+          <summary data-i18n="Adapter not found? Choose it yourself">Adapter not found? Choose it yourself</summary>
+          <p class="needs" data-i18n="Fahis looks for a Bluetooth LE adapter by the usual names, such as OBDII. If yours has another name, find it here. Plug it in first.">Fahis looks for a Bluetooth LE adapter by the usual names, such as OBDII. If yours has another name, find it here. Plug it in first.</p>
+          <p><button id="adapter-find" type="button" data-i18n="Look for nearby devices">Look for nearby devices</button></p>
+          <p id="adapter-find-note" role="status" hidden></p>
+          <div id="adapter-list"></div>
+          <form id="adapter-wifi" class="fields">
+            <label><span data-i18n="Wi-Fi adapter: join its Wi-Fi network first">Wi-Fi adapter: join its Wi-Fi network first</span><input id="adapter-wifi-address" type="text" dir="ltr" value="192.168.0.10:35000" autocomplete="off" maxlength="30"></label>
+            <button type="submit" data-i18n="Connect over Wi-Fi">Connect over Wi-Fi</button>
+          </form>
+        </details>
+      </div>
     </section>
 
+    <div id="print-head"></div>
     <div class="page" id="page-home" hidden>
       <p class="intro" data-i18n="What would you like to do?">What would you like to do?</p>
       <div class="home-grid">
@@ -533,7 +607,10 @@
         <section>
           <div class="section-head">
             <h2 id="check-summary"></h2>
-            <button id="check-save" type="button" class="primary" data-i18n="Save as a report">Save as a report</button>
+            <div class="car-actions">
+              <button id="check-print" type="button" data-i18n="Print">Print</button>
+              <button id="check-save" type="button" class="primary" data-i18n="Save as a report">Save as a report</button>
+            </div>
           </div>
           <p id="check-note" class="dim" role="status" hidden></p>
           <div id="check-findings"></div>
@@ -611,17 +688,23 @@
             <span id="recording-status" class="dim"></span>
             <button id="recording-button" type="button" class="primary" data-i18n="Start recording">Start recording</button>
           </div>
-          <pre id="recording-summary" dir="auto" hidden></pre>
+          <p id="recording-error" class="bad" role="alert" hidden></p>
+          <pre id="recording-summary" hidden></pre>
+          <p><a id="recording-open" class="button" href="#/recordings" data-i18n="See recordings">See recordings</a></p>
         </section>
         <section>
           <div class="section-head">
             <h2 data-i18n="Graphs">Graphs</h2>
-            <select id="graph-add" aria-label="Add a graph"></select>
+            <div class="car-actions">
+              <select id="graph-add" aria-label="Add a graph" data-i18n-label="Add a graph"></select>
+              <button id="graph-add-button" type="button" data-i18n="Add">Add</button>
+            </div>
           </div>
+          <p id="graphs-full" class="needs" hidden data-i18n="Four graphs fit here. Remove one to add another.">Four graphs fit here. Remove one to add another.</p>
           <div id="graphs"></div>
         </section>
         <section><h2 data-i18n="All live values">All live values</h2><p class="dim" data-i18n="Engine RPM, speed, throttle and load update most often. Other values take turns, so they can be a little older.">Engine RPM, speed, throttle and load update most often. Other values take turns, so they can be a little older.</p>
-          <div class="value-tools"><input id="value-search" type="search" data-i18n-placeholder="Find a reading" placeholder="Find a reading" aria-label="Find a reading"></div>
+          <div class="value-tools"><input id="value-search" type="search" data-i18n-placeholder="Find a reading" placeholder="Find a reading" aria-label="Find a reading" data-i18n-label="Find a reading"></div>
           <div class="filter-chips" id="value-filter"></div>
           <div class="values" id="values"></div></section>
         <section id="more-section" hidden>
@@ -656,6 +739,7 @@
           </section>
           <section>
             <h2 data-i18n="Emissions self-tests">Emissions self-tests</h2><div id="monitors"></div>
+            <p id="guide-advice" class="needs" hidden></p>
             <div id="this-drive-section" hidden>
               <br>
               <h2 data-i18n="Self-tests this drive">Self-tests this drive</h2><div id="this-drive"></div>
@@ -676,6 +760,11 @@
           <p class="needs" data-i18n="The car's own measurements against its maker's limits. A result outside them is worth checking, but it isn't a diagnosis. Read when connecting.">The car's own measurements against its maker's limits. A result outside them is worth checking, but it isn't a diagnosis. Read when connecting.</p>
           <div id="tests-summary"></div>
           <div id="tests"></div>
+        </section>
+        <section id="counters-section" hidden>
+          <h2 data-i18n="Counted over the car's life">Counted over the car's life</h2>
+          <p class="needs" data-i18n="The engine computer counts its starts, and how often each self-test finishes. Clearing fault codes doesn't reset these numbers. A new or reprogrammed computer starts from zero.">The engine computer counts its starts, and how often each self-test finishes. Clearing fault codes doesn't reset these numbers. A new or reprogrammed computer starts from zero.</p>
+          <div id="counters"></div>
         </section>
       </div>
     </div>
@@ -698,8 +787,8 @@
       <p class="intro" data-i18n="Search about 880 community car profiles. A listing means community data exists for that car, not that every value will work on yours. Only two Kia cars have been tested.">Search about 880 community car profiles. A listing means community data exists for that car, not that every value will work on yours. Only two Kia cars have been tested.</p>
       <section>
         <div class="catalog-tools">
-          <input id="catalog-search" type="search" data-i18n-placeholder="Search for a car, such as toyota camry" placeholder="Search for a car, such as toyota camry" aria-label="Search">
-          <select id="catalog-make" aria-label="Make"></select>
+          <input id="catalog-search" type="search" data-i18n-placeholder="Search for a car, such as toyota camry" placeholder="Search for a car, such as toyota camry" aria-label="Search" data-i18n-label="Search">
+          <select id="catalog-make" aria-label="Make" data-i18n-label="Make"></select>
         </div>
         <p class="dim" id="catalog-count"></p>
         <div id="catalog"></div>
@@ -709,6 +798,32 @@
     <div class="page" id="page-saved" hidden>
       <p class="intro" data-i18n="Cars that have connected are saved on this laptop only.">Cars that have connected are saved on this laptop only.</p>
       <div id="cars"></div>
+    </div>
+
+    <div class="page" id="page-recordings" hidden>
+      <div id="recordings-home">
+        <p class="intro" data-i18n="Drives you recorded, and the moments Fahis saved when something went wrong. They stay on this laptop. Open one to look back at every reading.">Drives you recorded, and the moments Fahis saved when something went wrong. They stay on this laptop. Open one to look back at every reading.</p>
+        <section>
+          <label class="switch"><input id="record-drives" type="checkbox"><span data-i18n="Record every drive by itself">Record every drive by itself</span></label>
+          <p class="needs" data-i18n="Recording starts when the engine runs. It ends three minutes after the engine stops, or when the connection ends. Windows stays awake while recording.">Recording starts when the engine runs. It ends three minutes after the engine stops, or when the connection ends. Windows stays awake while recording.</p>
+        </section>
+        <section>
+          <div class="section-head">
+            <h2 data-i18n="Saved recordings">Saved recordings</h2>
+            <div class="car-actions">
+              <select id="recordings-kind" aria-label="Show" data-i18n-label="Show">
+                <option value="all" data-i18n="Everything">Everything</option>
+                <option value="drive" data-i18n="Drives">Drives</option>
+                <option value="moment" data-i18n="Moments saved">Moments saved</option>
+              </select>
+              <button id="recordings-folder" type="button" data-i18n="Open the folder">Open the folder</button>
+            </div>
+          </div>
+          <p id="recordings-note" class="bad" role="alert" hidden></p>
+          <div id="recordings-list"></div>
+        </section>
+      </div>
+      <div id="recording-view" hidden></div>
     </div>
 
     <div class="page" id="page-log" hidden>
@@ -721,32 +836,48 @@
       <section>
         <div class="log-tools">
           <button id="log-pause" type="button" data-i18n="Pause">Pause</button>
-          <select id="log-filter" aria-label="Show">
+          <select id="log-filter" aria-label="Show" data-i18n-label="Show">
             <option value="all" data-i18n="Everything">Everything</option>
             <option value="problems" data-i18n="Problems only">Problems only</option>
           </select>
         </div>
-        <div id="log-lines" role="log" dir="ltr" tabindex="0"></div>
+        <div id="log-lines" role="log" aria-live="off" aria-label="Live log" data-i18n-label="Live log" dir="ltr" tabindex="0"></div>
         <p class="needs" data-i18n="Replies that identify the car, such as its VIN, are hidden here. The log isn't saved after the app closes.">Replies that identify the car, such as its VIN, are hidden here. The log isn't saved after the app closes.</p>
       </section>
     </div>
 
     <div class="page" id="page-lookup" hidden>
-      <p class="intro" data-i18n="Search any generic fault code, without needing a car.">Search any generic fault code, without needing a car.</p>
+      <p class="intro" data-i18n="Look up a fault code, or search by words when you don't know the code. No car needed.">Look up a fault code, or search by words when you don't know the code. No car needed.</p>
       <section>
         <form id="lookup-form" class="catalog-tools">
-          <input id="lookup-code" type="text" dir="ltr" placeholder="P0420" aria-label="Code" autocomplete="off" maxlength="5">
+          <input id="lookup-code" type="search" dir="auto" data-i18n-placeholder="P0420, or words such as oxygen sensor" placeholder="P0420, or words such as oxygen sensor" aria-label="Code or words" data-i18n-label="Code or words" autocomplete="off" maxlength="80">
           <button type="submit" class="primary" data-i18n="Look up">Look up</button>
         </form>
         <p id="lookup-error" class="bad" role="alert" hidden></p>
         <div id="lookup-result"></div>
-        <p class="needs" data-i18n="Details come from OBDex and are in English. Treat them as a starting point, not a diagnosis.">Details come from OBDex and are in English. Treat them as a starting point, not a diagnosis.</p>
+        <p class="needs" data-i18n="Details come from OBDex. Treat them as a starting point, not a diagnosis.">Details come from OBDex. Treat them as a starting point, not a diagnosis.</p>
       </section>
     </div>
 
     <div class="page" id="page-reports" hidden>
       <p class="intro" data-i18n="Reports saved on this laptop. They can contain a VIN, so be careful who you share them with.">Reports saved on this laptop. They can contain a VIN, so be careful who you share them with.</p>
-      <section><div id="reports"></div><pre id="report-text" hidden></pre></section>
+      <section>
+        <div id="reports-list">
+          <div class="section-head">
+            <h2 data-i18n="Saved reports">Saved reports</h2>
+            <button id="reports-folder" type="button" data-i18n="Open the folder">Open the folder</button>
+          </div>
+          <p id="reports-note" class="bad" role="alert" hidden></p>
+          <div id="reports"></div>
+        </div>
+        <div id="report-view" hidden>
+          <div class="section-head">
+            <h2 id="report-title" tabindex="-1"></h2>
+            <button id="report-print" type="button" data-i18n="Print">Print</button>
+          </div>
+          <pre id="report-text"></pre>
+        </div>
+      </section>
     </div>
 
     <footer>
@@ -762,7 +893,7 @@ const TILES = ["0C", "0D", "05", "0F", "11", "04"];
 const HISTORY = 60;
 const CATALOG_LIMIT = 200;
 const PAGES = {home: "Home", ecu: "ECU", analysis: "Analysis", check: "Used-car check", explorer: "ECU explorer", overview: "Overview", systems: "Car systems", live: "Live data", faults: "Fault codes", commands: "Commands",
-               cars: "Supported cars", saved: "Saved cars", lookup: "Code lookup", reports: "Reports", log: "Live log"};
+               cars: "Supported cars", saved: "Saved cars", lookup: "Code lookup", reports: "Reports", log: "Live log", recordings: "Recordings"};
 const ICONS = {
   engine: "M4 10h3l2-3h6v3h3l2 2v4h-2v2h-5l-2 2H8l-2-3H4zM1.5 11v6M9 4h6M12 4v3",
   transmission: "M5 4v16M12 4v16M19 4v8H5",
@@ -781,6 +912,8 @@ const ICONS = {
   page_check: "M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6zM8.5 12l2.5 2.5 4.5-5",
   page_home: "M3 11l9-8 9 8M5 9.5V21h14V9.5M10 21v-6h4v6",
   theme_light: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4",
+  sound_on: "M4 9.5v5h4l5 4v-13l-5 4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
+  sound_off: "M4 9.5v5h4l5 4v-13l-5 4zM17 9.5l5 5M22 9.5l-5 5",
   theme_dark: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
   safe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6",
   page_overview: "M4 18a9.5 9.5 0 1 1 16 0M12 14l4-5M12 14v.01",
@@ -792,6 +925,7 @@ const ICONS = {
   page_reports: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   page_log: "M4 6h16M4 12h16M4 18h10",
   page_saved: "M6 3h12v18l-6-4-6 4z",
+  page_recordings: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   page_cars: "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11",
 };
 const SYSTEM_NAMES = {engine: "Engine", transmission: "Transmission", fuel_air: "Fuel and air", exhaust: "Exhaust and emissions",
@@ -803,6 +937,7 @@ const FLAGS = {mil: "Usually turns on the check engine light", emissions_relevan
                drive_cycle_required: "May need driving to confirm a repair", limp_mode_possible: "May limit engine power"};
 const GRAPH_HISTORY = 300;
 const MAX_GRAPHS = 4;
+const GRAPHS_REMEMBERED = 12;
 const graphData = {};
 const ACTIONS = [
   {id: "battery", title: "Battery check", what: "Explains the battery voltage. With the engine running, it also checks charging.",
@@ -830,7 +965,7 @@ const ACTIONS = [
   {id: "clear", title: "Clear fault codes", what: "Clears fault codes after you type CLEAR. This doesn't fix the fault, and it resets the emissions self-tests. Permanent codes stay until the car's own tests pass.",
    needs: "Needs: engine off and ignition ON.", cmd: ".\\obd clear", danger: true},
 ];
-const JOB_STATUS = {queued: "Queued", running: "Running", done: "Done", failed: "Failed"};
+const JOB_STATUS = {queued: "Queued", running: "Running", done: "Done", failed: "Failed", stopped: "Stopped"};
 const history = {};
 let language = "en";
 let translations = {};
@@ -843,8 +978,32 @@ let lastCars = "";
 
 function tr(text, values) {
   let result = translations[text] || text;
-  for (const [key, value] of Object.entries(values || {})) result = result.replaceAll(`{${key}}`, value);
+  for (const [key, value] of Object.entries(values || {})) result = result.replaceAll(`{${key}}`, () => value);
   return result;
+}
+
+function ltr(text) {
+  return language === "ar" ? `\u2066${text}\u2069` : String(text);
+}
+
+const SCRAMBLED_IN_ARABIC = /(?<![\w.:)-])-\d[\d.,]*|(?<![\w.:-])[0-9A-F]{2}(?: [0-9A-F]{2})+(?![\w:.-])/g;
+
+function isolated(text) {
+  return String(text).replace(SCRAMBLED_IN_ARABIC, "\u2066$&\u2069");
+}
+
+function shown(text) {
+  return language === "ar" ? isolated(text) : String(text);
+}
+
+function put(node, text) {
+  const wanted = shown(text);
+  if (node.textContent !== wanted) node.textContent = wanted;
+}
+
+function putText(node, text) {
+  node.dir = textDirection(text);
+  node.textContent = node.dir === "rtl" ? isolated(text) : text;
 }
 
 function icon(name) {
@@ -882,6 +1041,45 @@ function showTheme(theme) {
   button.setAttribute("aria-label", label);
 }
 
+let soundOn = true, speaker = null, warningsHeard = null;
+try { soundOn = localStorage.getItem("sound") !== "off"; } catch (error) {}
+
+function showSound() {
+  const button = document.getElementById("sound-toggle"), label = tr(soundOn ? "Warning sound is on" : "Warning sound is off");
+  button.replaceChildren(icon(soundOn ? "sound_on" : "sound_off"));
+  button.title = label;
+  button.setAttribute("aria-label", tr("Warning sound"));
+  button.setAttribute("aria-pressed", String(soundOn));
+}
+
+function wakeSpeaker() {
+  if (!soundOn) return;
+  speaker = speaker || new AudioContext();
+  if (speaker.state === "suspended") speaker.resume();
+}
+
+function chime() {
+  wakeSpeaker();
+  if (!speaker) return;
+  const now = speaker.currentTime + 0.02;
+  [880, 660, 880].forEach((pitch, index) => {
+    const tone = speaker.createOscillator(), volume = speaker.createGain(), start = now + index * 0.24;
+    tone.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.0001, start);
+    volume.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.2);
+    tone.connect(volume).connect(speaker.destination);
+    tone.start(start);
+    tone.stop(start + 0.21);
+  });
+}
+
+function hearWarnings(kinds) {
+  const isNew = warningsHeard && kinds.some(kind => !warningsHeard.has(kind));
+  warningsHeard = new Set(kinds);
+  if (isNew && soundOn) chime();
+}
+
 function savedTheme() {
   try { return localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch (error) { return "dark"; }
 }
@@ -899,14 +1097,19 @@ function fill(parent, children) {
 
 function row(left, right, rightClass) {
   const div = el("div", undefined, "row");
-  const value = el("span", right, "val " + (rightClass || ""));
+  const value = el("span", shown(right), "val " + (rightClass || ""));
   value.dir = "auto";
   div.append(el("span", left), value);
   return div;
 }
 
 async function api(method, path, query, body) {
-  const reply = await window.fahis.request("api", {method, path, query: query || {}, body: body || {}});
+  let reply;
+  try {
+    reply = await window.fahis.request("api", {method, path, query: query || {}, body: body || {}});
+  } catch (problem) {
+    throw new Error(tr("Could not reach the app. Is it still running?"));
+  }
   if (reply.status >= 400) throw new Error(reply.data.error);
   return reply.data;
 }
@@ -923,21 +1126,23 @@ async function setLanguage(value) {
   document.documentElement.dir = value === "ar" ? "rtl" : "ltr";
   document.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = tr(node.dataset.i18n); });
   document.querySelectorAll("[data-i18n-placeholder]").forEach(node => { node.placeholder = tr(node.dataset.i18nPlaceholder); });
+  document.querySelectorAll("[data-i18n-label]").forEach(node => { node.setAttribute("aria-label", tr(node.dataset.i18nLabel)); });
   document.getElementById("english-note").hidden = value !== "ar";
   document.getElementById("lang-toggle").textContent = value === "ar" ? "English" : "العربية";
   showTheme(document.documentElement.dataset.theme || savedTheme());
+  showSound();
   lastJobs = lastCars = "";
+  if (lookupShown) lookUp(lookupShown.text, lookupShown.from);
   drawn.clear();
-  logEntries = [];
-  logAfter = 0;
-  fill(document.getElementById("log-lines"), []);
-  document.getElementById("action-error").hidden = true;
-  for (const note of ["ecu-note", "check-note", "copy-note", "explore-note", "clear-error"]) document.getElementById(note).hidden = true;
+  graphViews.clear();
+  if (logPaused) logStale = true;
+  else restartLog();
+  for (const note of ["action-error", "link-error", "recording-error", "copy-note", "recordings-note", "adapter-find-note", "reports-note", ...SESSION_NOTES]) document.getElementById(note).hidden = true;
+  fill(document.getElementById("adapter-list"), []);
   renderActions();
   renderCatalog();
   showPage();
   refreshJobs();
-  if (currentPage() === "reports") loadReports();
   return data;
 }
 
@@ -966,9 +1171,10 @@ function showPage() {
     else link.removeAttribute("aria-current");
   });
   const menu = document.querySelector("nav"), current = menu.querySelector("[aria-current]");
-  if (current && menu.scrollWidth > menu.clientWidth) {
+  if (current) {
     const link = current.getBoundingClientRect(), box = menu.getBoundingClientRect();
-    menu.scrollLeft += link.left + link.width / 2 - box.left - box.width / 2;
+    if (menu.scrollWidth > menu.clientWidth) menu.scrollLeft += link.left + link.width / 2 - box.left - box.width / 2;
+    menu.scrollTop += Math.max(link.bottom - box.bottom, 0) - Math.max(box.top - link.top, 0);
   }
   const title = tr(PAGES[page]);
   document.getElementById("page-title").textContent = title;
@@ -981,6 +1187,8 @@ function showPage() {
     renderSavedCars(lastState.cars);
   }
   if (page === "log") refreshActivity();
+  if (page === "explorer" && lastState) loadExplorer(lastState.explorer);
+  if (page === "recordings") showRecordings();
   if (page === "home") {
     document.getElementById("copy-note").hidden = true;
     loadCopies();
@@ -998,9 +1206,10 @@ function showPage() {
 
 function updateConnectionViews() {
   const needsCar = ["overview", "systems", "ecu", "analysis", "check", "live", "faults"].includes(currentPage());
-  const off = lastState && lastState.link === "off";
-  const showSteps = needsCar || (currentPage() === "home" && lastState);
-  document.getElementById("waiting").hidden = connected || !showSteps || off;
+  const {link, copy, searching} = lastState || {}, reading = !connected && !searching;
+  document.getElementById("waiting").hidden = !lastState || connected || link === "off" || !(needsCar || currentPage() === "home");
+  document.getElementById("waiting-steps").hidden = Boolean(copy || reading);
+  put(document.getElementById("waiting-title"), tr(copy ? "Opening the car copy" : reading ? "Reading the car" : "Not connected to a car"));
   document.querySelectorAll(".needs-car").forEach(node => { node.hidden = !connected; });
   document.getElementById("commands-offline").hidden = connected;
   document.querySelectorAll("[data-needs-connection]").forEach(node => { node.disabled = !connected; });
@@ -1039,7 +1248,7 @@ function renderTiles(values) {
     if (newReading && v.value !== null && !v.note) past.push(v.value);
     if (past.length > HISTORY) past.shift();
     const tile = el("div", undefined, v.note ? "tile stale" : `tile ${v.tone || ""}`);
-    const number = el("div", v.value === null ? "-" : String(Math.round(v.value)), "number");
+    const number = el("div", v.value === null ? "-" : ltr(Math.round(v.value)), "number");
     number.append(el("span", v.unit, "unit"));
     tile.append(el("div", v.name, "label"), number);
     if (v.note) tile.append(el("div", v.note, "note"));
@@ -1049,9 +1258,8 @@ function renderTiles(values) {
 }
 
 function codeNodes(state) {
-  const nodes = [];
-  const light = Object.values(state.monitors).some(m => m.mil);
-  nodes.push(el("p", tr(light ? "Check engine light is ON" : "Check engine light is off"), light ? "bad" : "good"));
+  const nodes = [state.light === null ? el("p", tr("The engine computer didn't say whether the check engine light is on."), "dim")
+    : el("p", tr(state.light ? "Check engine light is ON" : "Check engine light is off"), state.light ? "bad" : "good")];
   for (const [label, modules] of Object.entries(state.codes)) {
     const found = Object.entries(modules).flatMap(([h, codes]) => codes.map(c => ({...c, module: h})));
     const answered = Object.keys(modules).length;
@@ -1065,7 +1273,7 @@ function codeNodes(state) {
       line.append(link, " ", el("span", `${c.description} (${tr("Module {header}", {header: c.module})})`), " ", systemTag(c.system));
       nodes.push(line);
     }
-    if (answered) {
+    if (answered || label !== tr("Permanent")) {
       for (const header of state.known_modules.filter(known => !(known in modules))) {
         nodes.push(el("div", tr("Module {header} didn't answer this time, so its codes weren't read. Try again.", {header}), "dim"));
       }
@@ -1148,8 +1356,24 @@ function renderTests(groups) {
   }));
 }
 
-function selfTestNodes(tests, id) {
-  const nodes = tests.filter(([, done]) => !done).map(([name]) => row(name, tr("Not finished"), "dim"));
+function renderCounters(modules) {
+  document.getElementById("counters-section").hidden = !modules.length;
+  fillIfChanged("counters", JSON.stringify([modules, language]), () => modules.flatMap(module => [
+    row(tr("Engine starts counted"), String(module.starts)),
+    ...module.tests.map(test => row(test.name, tr("finished {finished} times, chances {chances}", {finished: test.finished, chances: test.chances}), test.finished ? "" : "warn")),
+  ]));
+}
+
+function unfinishedTest(name, id, guide) {
+  if (!guide) return row(name, tr("Not finished"), "dim");
+  const box = kept(el("details", undefined, "test-group guide"), `guide-${id}-${name}`), head = el("summary");
+  head.append(el("span", name), el("span", tr("Not finished"), "pill"));
+  box.append(head, el("p", guide.needs), ...guide.notes.map(text => el("p", text, "dim")));
+  return box;
+}
+
+function selfTestNodes(tests, id, guides = {}) {
+  const nodes = tests.filter(([, done]) => !done).map(([name]) => unfinishedTest(name, id, guides[name]));
   const finished = tests.filter(([, done]) => done);
   if (finished.length) {
     const box = kept(el("details", undefined, "test-group"), `self-tests-${id}`);
@@ -1162,7 +1386,11 @@ function selfTestNodes(tests, id) {
 
 function renderMonitors(monitors) {
   fillIfChanged("monitors", JSON.stringify([monitors, language]), () => Object.entries(monitors).flatMap(([header, status]) =>
-    [el("div", tr("Module {header}", {header}), "dim module-name"), ...selfTestNodes(status.tests, header)]));
+    [el("div", tr("Module {header}", {header}), "dim module-name"), ...selfTestNodes(status.tests, header, status.guides)]));
+  const waiting = Object.values(monitors).filter(status => Object.keys(status.guides).length), advice = document.getElementById("guide-advice");
+  advice.hidden = !waiting.length;
+  advice.textContent = [tr("Open one to see what it needs. Drive safely and within the law, and don't watch the app while driving."),
+    waiting.some(status => status.diesel) ? tr("A diesel can need eight weeks or more of normal driving to finish them all.") : ""].filter(Boolean).join(" ");
 }
 
 function renderVehicle(state) {
@@ -1173,13 +1401,12 @@ function renderVehicle(state) {
     if (!entries.length) rows.push([label, tr("Not reported")]);
     for (const [header, text] of entries) rows.push([`${label} (${header})`, text || tr("Empty")]);
   }
-  fill(document.getElementById("vehicle"), rows.map(([label, text]) => {
-    const line = el("tr");
-    const value = el("td", text);
+  refresh("vehicle", rows.map(([label]) => label), () => rows.map(([label]) => {
+    const line = el("tr"), value = el("td");
     value.dir = "auto";
     line.append(el("td", label, "dim"), value);
     return line;
-  }));
+  }), "td:last-child", rows.map(([, text]) => text));
 }
 
 const TIMELINE_STEP = 30;
@@ -1208,9 +1435,10 @@ function maskedVin(vin) {
 }
 
 function carPill(car) {
-  if (car.light === null || car.light === undefined) return el("span", tr("Not checked yet"), "pill");
   if (car.light) return el("span", tr("Check engine light is ON"), "pill bad");
   if (car.codes && car.codes.length) return el("span", tr("Codes: {count}", {count: car.codes.length}), "pill warn");
+  if (car.unread) return el("span", tr("Not everything was read"), "pill warn");
+  if (car.light === null || car.light === undefined) return el("span", tr("Not checked yet"), "pill");
   return el("span", tr("No faults found"), "pill good");
 }
 
@@ -1262,17 +1490,17 @@ function connectionEntry(item) {
   if (item.light) head.append(el("span", tr("Check engine light is ON"), "pill bad"));
   else if (item.codes && item.codes.length) head.append(el("span", tr("Codes: {count}", {count: item.codes.length}), "pill warn"));
   head.append(el("span", shortTime(item.started), "entry-time"));
-  const shown = (value, unit) => value === null || value === undefined ? "-" : `${Math.round(value * 10) / 10} ${tr(unit)}`.trim();
+  const figure = (value, unit) => value === null || value === undefined ? "-" : `${Math.round(value * 10) / 10} ${tr(unit)}`.trim();
   const list = el("div", undefined, "values");
-  list.append(row(tr("Top speed"), shown(item.top_speed, "km/h")), row(tr("Highest engine RPM"), shown(item.top_rpm, "rpm")),
-              row(tr("Highest coolant temp"), shown(item.top_coolant, "°C")),
-              row(tr("Lowest voltage"), shown(item.low_volts, "V")), row(tr("Highest voltage"), shown(item.high_volts, "V")),
+  list.append(row(tr("Top speed"), figure(item.top_speed, "km/h")), row(tr("Highest engine RPM"), figure(item.top_rpm, "rpm")),
+              row(tr("Highest coolant temp"), figure(item.top_coolant, "°C")),
+              row(tr("Lowest voltage"), figure(item.low_volts, "V")), row(tr("Highest voltage"), figure(item.high_volts, "V")),
               row(tr("Updates read"), String(item.updates ?? "-")), row(tr("Adapter"), item.adapter || "-"));
   if (item.method !== null && item.method !== undefined) {
     list.append(row(tr("Reading method"), tr(item.method ? "Several values per request" : "One value per request")));
   }
-  if (item.distance) list.append(row(tr("Distance (estimate)"), shown(item.distance, "km")));
-  if (item.fuel_used) list.append(row(tr("Fuel used (estimate)"), shown(item.fuel_used, "L")));
+  if (item.distance) list.append(row(tr("Distance (estimate)"), figure(item.distance, "km")));
+  if (item.fuel_used) list.append(row(tr("Fuel used (estimate)"), figure(item.fuel_used, "L")));
   if (item.checks && item.checks.length) list.append(row(tr("Things worth a look"), item.checks.map(title => tr(title)).join(", ")));
   details.append(head, list);
   if (item.codes && item.codes.length) details.append(codeChips(item.codes));
@@ -1286,8 +1514,8 @@ function commandEntry(item) {
   head.append(el("span", action ? tr(action.title) : item.action, "entry-kind"),
               el("span", tr(JOB_STATUS[item.status] || item.status), `badge ${item.status}`),
               el("span", shortTime(item.time), "entry-time"));
-  const output = el("pre", item.output || tr("No output."));
-  output.dir = "auto";
+  const output = el("pre");
+  putText(output, item.output ? lastLines(item.output) : tr("No output."));
   details.append(head, output);
   return details;
 }
@@ -1297,7 +1525,7 @@ function readingEntry(item) {
   line.append(el("span", tr("Reading saved"), "entry-kind"));
   if (item.light) line.append(el("span", tr("Check engine light is ON"), "pill bad"));
   if (item.codes.length) line.append(codeChips(item.codes));
-  else line.append(el("span", tr("No codes"), "dim"));
+  else line.append(el("span", tr(item.modules && !item.modules.length ? "Fault codes weren't read" : "No codes"), "dim"));
   line.append(el("span", shortTime(item.time), "entry-time"));
   return line;
 }
@@ -1320,19 +1548,69 @@ function timelineNodes(items) {
   return parent;
 }
 
+function visitGraph(trend) {
+  const node = el("div"), head = el("div", undefined, "panel-head"), now = el("b"), when = el("span", undefined, "needs");
+  const {points} = trend, last = points.length - 1, numbers = points.map(point => point[1]);
+  const show = index => {
+    now.textContent = `${ltr(numbers[index])} ${trend.unit}`.trim();
+    when.textContent = shortTime(points[index][0]);
+    node.querySelectorAll(".dot").forEach((dot, place) => dot.classList.toggle("on", place === index && index !== last));
+  };
+  head.append(el("span", trend.name), now, when);
+  const width = 360, height = 108, left = 46, right = 12, top = 10, bottom = 26;
+  const pad = (Math.max(...numbers) - Math.min(...numbers)) * 0.1 || Math.max(Math.abs(numbers[0]) * 0.02, 0.5);
+  const low = Math.min(...numbers) - pad, high = Math.max(...numbers) + pad;
+  const x = index => left + index / last * (width - left - right), y = value => top + (1 - (value - low) / (high - low)) * (height - top - bottom);
+  const svg = svgPart("svg", {class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
+    "aria-label": points.map(point => `${point[0].slice(0, 10)}: ${point[1]} ${trend.unit}`).join(tr(", "))});
+  for (const value of niceTicks(low, high, 3)) {
+    svg.append(svgPart("line", {class: "grid", x1: left, x2: width - right, y1: y(value), y2: y(value)}),
+               svgPart("text", {x: left - 8, y: y(value) + 4, "text-anchor": "end"}, value.toLocaleString("en-US")));
+  }
+  svg.append(svgPart("path", {class: "trace", d: numbers.map((value, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join("")}),
+             ...numbers.map((value, index) => svgPart("circle", {class: "dot", r: last > 40 ? 3 : 4.5, cx: x(index), cy: y(value)})),
+             svgPart("text", {x: left, y: height - 6}, points[0][0].slice(0, 10)), svgPart("text", {x: width - right, y: height - 6, "text-anchor": "end"}, points[last][0].slice(0, 10)));
+  svg.addEventListener("pointermove", event => {
+    const box = svg.getBoundingClientRect(), at = (event.clientX - box.left) / box.width * width;
+    show(Math.min(Math.max(Math.round((at - left) / (width - left - right) * last), 0), last));
+  });
+  svg.addEventListener("pointerleave", () => show(last));
+  node.append(head, svg);
+  show(last);
+  return node;
+}
+
+function visitsSection(trends) {
+  const section = el("section"), graphs = el("div", undefined, "visit-graphs");
+  section.append(el("h2", tr("From visit to visit")));
+  if (!trends.figures.length && !trends.margins.length) {
+    section.append(el("p", tr("Graphs appear here once two visits have recorded the same figure. A few minutes with a warm engine is enough."), "dim"));
+    return section;
+  }
+  graphs.append(...trends.figures.map(visitGraph));
+  if (trends.margins.length) {
+    graphs.append(el("h3", tr("Self-tests nearest their limits")),
+                  el("p", tr("How much room each had left before its limit. 0% is at the limit, and below that it fails. A line that keeps falling is worth watching."), "needs"),
+                  ...trends.margins.map(visitGraph));
+  }
+  section.append(el("p", tr("Each dot is one visit. Point at one to see its value and date."), "needs"), graphs);
+  return section;
+}
+
 async function renderCarPage(key, summary) {
-  const parent = document.getElementById("cars");
+  const parent = document.getElementById("cars"), asked = ++carAsked;
   let record;
   try {
     record = await api("GET", "/api/car", {key, lang: language});
   } catch (problem) {
+    if (asked !== carAsked || openCarKey() !== key) return;
     const back = el("button", tr("Back to saved cars"));
     back.type = "button";
     back.addEventListener("click", () => { location.hash = "#/saved"; });
     fill(parent, [back, el("p", problem.message, "bad")]);
     return;
   }
-  if (openCarKey() !== key) return;
+  if (asked !== carAsked || openCarKey() !== key) return;
   if (timelineCar !== key) {
     timelineCar = key;
     timelineFilter = "all";
@@ -1360,11 +1638,12 @@ async function renderCarPage(key, summary) {
     try {
       await post("/api/car/name", {key, name: nameInput.value});
       saveName.textContent = tr("Saved");
+      lastCars = "";
     } catch (problem) {
       saveName.textContent = problem.message;
     }
-    lastCars = "";
   });
+  nameInput.addEventListener("input", () => { saveName.textContent = tr("Save"); });
   const remove = confirmButton(tr("Delete this car"), async () => {
     await post("/api/car/delete", {key});
     lastCars = "";
@@ -1380,7 +1659,9 @@ async function renderCarPage(key, summary) {
     node.append(el("div", label, "label"), el("b", String(value)));
     return node;
   };
-  tiles.append(statusTile, tile(tr("Last seen"), shortTime(record.last_seen)), tile(tr("First seen"), shortTime(record.first_seen)),
+  const lastSeen = tile(tr("Last seen"), shortTime(record.last_seen));
+  lastSeen.lastElementChild.id = "car-last-seen";
+  tiles.append(statusTile, lastSeen, tile(tr("First seen"), shortTime(record.first_seen)),
                tile(tr("Connections"), record.connections || 0), tile(tr("Commands run"), (record.tests || []).length));
 
   const faults = el("section");
@@ -1428,7 +1709,7 @@ async function renderCarPage(key, summary) {
   if (!refuels.length) fuel.append(el("p", tr("None yet. Fahis notices a fill-up when the fuel level is well above where the last visit ended."), "dim"));
   for (const item of refuels.slice(0, 12)) {
     const added = record.tank_litres ? ` · ${tr("about {litres} L added", {litres: Math.round((item.after - item.before) * record.tank_litres / 100)})}` : "";
-    fuel.append(row(shortTime(item.time), `${Math.round(item.before)}% → ${Math.round(item.after)}%${added}`));
+    fuel.append(row(shortTime(item.time), `${ltr(`${Math.round(item.before)}% → ${Math.round(item.after)}%`)}${added}`));
   }
   const tank = el("form", undefined, "rename");
   const tankInput = el("input");
@@ -1452,7 +1733,7 @@ async function renderCarPage(key, summary) {
   });
   fuel.append(tank, el("p", tr("With the tank size, fill-ups are shown in litres. Cars don't report their mileage over standard OBD, so Fahis can't work out fuel use between fill-ups."), "needs"));
 
-  const sections = [top, tiles, faults, fuel, past];
+  const sections = [top, tiles, faults, visitsSection(record.trends), fuel, past];
   const records = record.status ? record.status.module_records || [] : [];
   const kept = records.flatMap(item => item.codes.map(code => ({...code, module: item.hdr})));
   if (kept.length) {
@@ -1469,12 +1750,11 @@ async function renderCarPage(key, summary) {
     }
     sections.push(inside);
   }
-  const values = record.status ? record.status.values : null;
-  if (values) {
+  if (record.latest.length) {
     const latest = el("section");
     latest.append(el("h2", `${tr("Latest values")} (${shortTime(record.status.time)})`));
     const list = el("div", undefined, "values");
-    fill(list, Object.entries(values).map(([name, text]) => row(tr(name), text)));
+    fill(list, record.latest.map(item => row(item.name, item.text)));
     latest.append(list);
     sections.push(latest);
   }
@@ -1491,15 +1771,20 @@ async function renderCarPage(key, summary) {
   fill(parent, sections);
 }
 
+let carAsked = 0, carShown = null;
+
 function renderSavedCars(cars) {
-  const key = openCarKey();
+  const key = openCarKey(), open = key && cars.find(car => car.key === key);
   const parent = document.getElementById("cars");
-  const signature = JSON.stringify(cars) + language + key;
+  const signature = JSON.stringify([key ? {...open, last_seen: ""} : cars.map(car => ({...car, last_seen: car.last_seen.slice(0, 10)})), language, key]);
+  const lastSeen = document.getElementById("car-last-seen");
+  if (open && lastSeen && carShown === key) put(lastSeen, shortTime(open.last_seen));
   if (signature === lastCars) return;
-  if (parent.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (carShown === key && parent.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
   lastCars = signature;
+  carShown = key;
   if (key) {
-    if (currentPage() === "saved") renderCarPage(key, cars.find(car => car.key === key));
+    if (currentPage() === "saved") renderCarPage(key, open);
     return;
   }
   if (!cars.length) {
@@ -1513,8 +1798,15 @@ function renderSavedCars(cars) {
 
 let logEntries = [];
 let logAfter = 0;
-let logPaused = false;
+let logPaused = false, logStale = false;
 let logFetching = false;
+
+function restartLog() {
+  logEntries = [];
+  logAfter = 0;
+  logStale = false;
+  fill(document.getElementById("log-lines"), []);
+}
 
 function logLine(entry) {
   if (entry.kind === "event") {
@@ -1547,8 +1839,13 @@ function appendLog(entries) {
 async function refreshActivity() {
   if (logFetching || logPaused) return;
   logFetching = true;
+  const asked = language;
   try {
-    const data = await api("GET", "/api/activity", {after: logAfter, lang: language});
+    const data = await api("GET", "/api/activity", {after: logAfter, lang: asked});
+    if (asked !== language || logPaused) {
+      logFetching = false;
+      return refreshActivity();
+    }
     if (data.entries.length) {
       logAfter = data.entries[data.entries.length - 1].n;
       logEntries = logEntries.concat(data.entries).slice(-400);
@@ -1565,7 +1862,9 @@ document.getElementById("log-pause").addEventListener("click", event => {
   logPaused = !logPaused;
   event.target.dataset.i18n = logPaused ? "Resume" : "Pause";
   event.target.textContent = tr(event.target.dataset.i18n);
-  if (!logPaused) refreshActivity();
+  if (logPaused) return;
+  if (logStale) restartLog();
+  refreshActivity();
 });
 
 document.getElementById("log-filter").addEventListener("change", () => {
@@ -1580,44 +1879,75 @@ function savedGraphs() {
 let chosenGraphs = savedGraphs();
 
 function setGraphs(pids) {
-  chosenGraphs = pids.slice(0, MAX_GRAPHS);
+  chosenGraphs = pids.slice(-GRAPHS_REMEMBERED);
   try { localStorage.setItem("graphs", JSON.stringify(chosenGraphs)); } catch (error) {}
 }
 
+const graphViews = new Map();
+let graphValues = [];
+
 function renderGraphs(values) {
-  const numeric = values.filter(v => v.value !== null);
-  for (const v of numeric) {
+  graphValues = values;
+  for (const v of values) {
     const past = graphData[v.pid] = graphData[v.pid] || [];
-    if (newReading && !v.note) past.push(v.value);
+    if (newReading && v.value !== null && !v.note) past.push(v.value);
     if (past.length > GRAPH_HISTORY) past.shift();
   }
-  const select = document.getElementById("graph-add");
-  if (document.activeElement !== select) {
-    fill(select, [Object.assign(el("option", tr("Add a graph")), {value: ""}),
-                  ...numeric.filter(v => !chosenGraphs.includes(v.pid)).map(v => Object.assign(el("option", v.name), {value: v.pid}))]);
-  }
-  fill(document.getElementById("graphs"), chosenGraphs.map(pid => {
-    const v = numeric.find(item => item.pid === pid);
-    if (!v) return el("div");
-    const past = graphData[pid].length ? graphData[pid] : [v.value];
+  drawGraphs();
+}
+
+function graphView(pid) {
+  const node = el("div", undefined, "graph"), head = el("div", undefined, "action-head"), title = el("strong"), range = el("div", undefined, "needs");
+  const svg = svgPart("svg", {viewBox: "0 0 100 40", preserveAspectRatio: "none", "aria-hidden": "true"}), line = svgPart("polyline", {});
+  const name = el("span", undefined, "sr-only"), remove = el("button", tr("Remove"), "small");
+  remove.type = "button";
+  remove.append(name);
+  remove.addEventListener("click", () => {
+    changeGraphs(pids => pids.filter(item => item !== pid));
+    document.getElementById("graph-add").focus();
+  });
+  head.append(title, remove);
+  svg.append(line);
+  node.append(head, svg, range);
+  return {node, title, name, line, range};
+}
+
+const pastOf = v => graphData[v.pid] || [];
+const reported = () => graphValues.filter(v => v.value !== null || pastOf(v).length);
+const graphsThatFit = here => chosenGraphs.filter(pid => here.some(v => v.pid === pid)).slice(0, MAX_GRAPHS);
+
+function changeGraphs(change) {
+  const here = reported();
+  setGraphs([...chosenGraphs.filter(pid => !here.some(v => v.pid === pid)), ...change(graphsThatFit(here))]);
+  drawGraphs();
+}
+
+function drawGraphs() {
+  const here = reported(), drawnNow = graphsThatFit(here);
+  const full = drawnNow.length >= MAX_GRAPHS, others = here.filter(v => !drawnNow.includes(v.pid));
+  fillChoices("graph-add", others.map(v => [v.pid, v.name]), full);
+  document.getElementById("graphs-full").hidden = !full;
+  for (const pid of [...graphViews.keys()]) if (!drawnNow.includes(pid)) graphViews.delete(pid);
+  for (const pid of drawnNow) if (!graphViews.has(pid)) graphViews.set(pid, graphView(pid));
+  const parent = document.getElementById("graphs"), views = drawnNow.map(pid => graphViews.get(pid));
+  if (views.length !== parent.childElementCount || views.some((view, index) => view.node !== parent.children[index])) fill(parent, views.map(view => view.node));
+  views.forEach((view, index) => {
+    const v = here.find(item => item.pid === drawnNow[index]), past = pastOf(v).length ? pastOf(v) : [v.value];
     const low = Math.min(...past), high = Math.max(...past), span = high - low || 1;
-    const node = el("div", undefined, "graph");
-    const head = el("div", undefined, "action-head");
-    const remove = el("button", tr("Remove"), "small");
-    remove.type = "button";
-    remove.addEventListener("click", () => { setGraphs(chosenGraphs.filter(item => item !== pid)); renderGraphs([]); });
-    head.append(el("strong", `${v.name}: ${valueText(v)}`), remove);
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 100 40");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("points", steppedLine(past.map((value, i) => [i / (GRAPH_HISTORY - 1) * 100, 37 - (value - low) / span * 34])));
-    svg.append(line);
-    const range = el("div", tr("lowest {low}, highest {high}", {low: Math.round(low * 10) / 10, high: Math.round(high * 10) / 10}), "needs");
-    node.append(head, svg, range);
-    return node;
-  }));
+    put(view.title, `${v.name}: ${valueText(v)}`);
+    put(view.name, ` ${v.name}`);
+    view.line.setAttribute("points", steppedLine(past.map((value, i) => [i / (GRAPH_HISTORY - 1) * 100, 37 - (value - low) / span * 34])));
+    put(view.range, tr("lowest {low}, highest {high}", {low: Math.round(low * 10) / 10, high: Math.round(high * 10) / 10}));
+  });
+}
+
+function fillChoices(id, choices, full) {
+  const select = document.getElementById(id), button = document.getElementById(`${id}-button`), chosen = select.value;
+  fillIfChanged(id, JSON.stringify([choices, language]), () =>
+    [["", tr("Add a graph")], ...choices].map(([value, name]) => Object.assign(el("option", name), {value})));
+  select.value = choices.some(([value]) => value === chosen) ? chosen : "";
+  select.disabled = full;
+  button.disabled = full || !select.value;
 }
 
 function renderRecording(recording) {
@@ -1629,21 +1959,512 @@ function renderRecording(recording) {
   const summary = document.getElementById("recording-summary");
   const lines = recording.lines || [];
   summary.hidden = recording.on || !lines.length;
-  summary.textContent = lines.join("\n");
+  putText(summary, lines.join("\n"));
+  const open = document.getElementById("recording-open");
+  open.hidden = recording.on;
+  open.href = recording.name ? `#/recordings/${recording.name}` : "#/recordings";
+  open.dataset.i18n = recording.name ? "Open this recording" : "See recordings";
+  open.textContent = tr(open.dataset.i18n);
+}
+
+const PLOT = {left: 52, right: 14, top: 10, bottom: 8, height: 124, axis: 26, thumb: 8};
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400];
+const MAX_PANELS = 6;
+const FIRST_PANELS = ["0C", "0D", "05"];
+const OLD_READING_SECONDS = 30;
+let recording = null, recordingPlace = {}, recordingList = [], recordingWasOn = null, cursorFrame = 0;
+
+function openRecordingName() {
+  const [page, name] = location.hash.replace("#/", "").split("/");
+  return page === "recordings" && name ? decodeURIComponent(name) : null;
+}
+
+function clock(seconds, step = 1) {
+  const whole = step < 1 ? Math.floor(seconds * 10) / 10 : Math.round(seconds);
+  const hours = Math.floor(whole / 3600), minutes = Math.floor(whole % 3600 / 60), rest = whole % 60;
+  const tail = (step < 1 ? rest.toFixed(1) : String(rest)).padStart(step < 1 ? 4 : 2, "0");
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${tail}` : `${minutes}:${tail}`;
+}
+
+function fileSize(bytes) {
+  return bytes < 1024 * 1024 ? tr("{size} KB", {size: Math.max(1, Math.round(bytes / 1024))}) : tr("{size} MB", {size: (bytes / 1024 / 1024).toFixed(1)});
+}
+
+async function showRecordings() {
+  const name = openRecordingName();
+  document.getElementById("recordings-home").hidden = Boolean(name);
+  document.getElementById("recording-view").hidden = !name;
+  if (name) return openRecording(name);
+  document.getElementById("recordings-note").hidden = true;
+  const asked = language;
+  try {
+    const found = await api("GET", "/api/recordings", {lang: asked});
+    if (asked !== language) return;
+    recordingList = found;
+  } catch (problem) {
+    recordingList = [];
+    recordingsProblem(problem.message);
+  }
+  renderRecordings();
+}
+
+function recordingsProblem(text) {
+  const note = document.getElementById("recordings-note");
+  note.textContent = text;
+  note.hidden = false;
+}
+
+function recordingCar(item) {
+  if (item.source === "copy") return tr("Car copy");
+  const car = lastState && lastState.cars.find(known => known.key === item.car);
+  return car ? carTitle(car) : "";
+}
+
+function renderRecordings() {
+  const kind = document.getElementById("recordings-kind").value;
+  const wanted = recordingList.filter(item => kind === "all" || item.kind === kind);
+  fill(document.getElementById("recordings-list"), wanted.length ? wanted.map(item => {
+    const line = el("div", undefined, "saved-row");
+    const about = el("div");
+    const facts = [item.kind === "moment" ? tr("Moment") : tr("Drive"), duration(item.seconds), recordingCar(item), fileSize(item.bytes)];
+    about.append(el("b", shortTime(item.started)), el("div", facts.filter(Boolean).join(" · "), "dim"));
+    if (item.reason.length) {
+      const why = el("div", undefined, "chips");
+      why.append(...item.reason.map(text => el("span", text, "pill warn")));
+      about.append(why);
+    }
+    const buttons = el("div", undefined, "car-actions");
+    if (item.running) buttons.append(el("span", tr("Recording now"), "pill good"));
+    else {
+      const open = el("a", tr("Open"), "button");
+      open.href = `#/recordings/${item.name}`;
+      open.setAttribute("aria-label", `${tr("Open")} ${shortTime(item.started)}`);
+      buttons.append(open, confirmButton(tr("Delete"), async () => {
+        await post("/api/recording/delete", {name: item.name});
+        await showRecordings();
+      }, shortTime(item.started)));
+    }
+    line.append(about, buttons);
+    return line;
+  }) : [el("p", tr(recordingList.length ? "Nothing of this kind yet." : "No recordings yet. Press Start recording on the Live data page, or turn on the choice above."), "dim")]);
+}
+
+function backToRecordings() {
+  const back = el("a", tr("Back to recordings"), "button");
+  back.href = "#/recordings";
+  return back;
+}
+
+async function openRecording(name) {
+  const view = document.getElementById("recording-view"), asked = language;
+  if (recording && recording.name === name && recording.language === language) return drawPanels();
+  recording = null;
+  fill(view, [el("p", tr("Opening the recording ..."), "intro")]);
+  let data;
+  try {
+    data = await api("GET", "/api/recording", {name, lang: language});
+  } catch (problem) {
+    if (openRecordingName() !== name || asked !== language) return;
+    const top = el("div", undefined, "car-top");
+    top.append(backToRecordings(), el("p", problem.message, "bad"));
+    fill(view, [top]);
+    return;
+  }
+  if (openRecordingName() !== name || asked !== language) return;
+  for (const column of data.columns) {
+    const kept = [];
+    column.values.forEach((value, index) => { if (typeof value === "number") kept.push(index); });
+    column.times = Float64Array.from(kept, index => data.times[column.rows ? column.rows[index] : index]);
+    column.numbers = Float64Array.from(kept, index => column.values[index]);
+    column.id = column.pid || column.name;
+  }
+  const length = Math.max(data.seconds, 1);
+  if (recordingPlace.name !== name) recordingPlace = {name, from: 0, to: length, at: data.after ?? 0};
+  recording = {...data, language, length};
+  buildRecordingView(view);
+}
+
+function chosenPanels() {
+  const drawable = recording.columns.filter(column => column.times.length);
+  const wanted = recordingPlace.panels || savedPanels();
+  const found = wanted.map(id => drawable.find(column => column.id === id)).filter(Boolean).slice(0, MAX_PANELS);
+  return found.length || recordingPlace.panels ? found : drawable.slice(0, 3);
+}
+
+function savedPanels() {
+  try { return JSON.parse(localStorage.getItem("panels")) || FIRST_PANELS; } catch (error) { return FIRST_PANELS; }
+}
+
+function setPanels(ids) {
+  recordingPlace.panels = ids.slice(0, MAX_PANELS);
+  try { localStorage.setItem("panels", JSON.stringify(recordingPlace.panels)); } catch (error) {}
+  drawPanels();
+}
+
+function buildRecordingView(view) {
+  const top = el("div", undefined, "car-top"), titles = el("div");
+  titles.append(el("h3", `${recording.kind === "moment" ? tr("Moment") : tr("Drive")} ${shortTime(recording.started)}`),
+                el("div", [recordingCar(recording), duration(recording.seconds)].filter(Boolean).join(" · "), "dim"));
+  top.append(backToRecordings(), titles, confirmButton(tr("Delete"), async () => {
+    await post("/api/recording/delete", {name: recording.name});
+    recording = null;
+    location.hash = "#/recordings";
+  }));
+  const parts = [top];
+  if (recording.reason.length) {
+    parts.push(el("p", tr("Saved because of: {reason}", {reason: recording.reason.join(tr(", "))}), "notice"));
+  }
+  const drive = el("section"), figures = el("div", undefined, "stat-tiles");
+  figures.append(...recording.drive.map(item => {
+    const node = el("div", undefined, "tile");
+    node.append(el("div", item.label, "label"), el("b", item.text));
+    return node;
+  }));
+  drive.append(figures);
+  if (recording.kind !== "moment") parts.push(drive);
+
+  const graphs = el("section"), head = el("div", undefined, "section-head"), tools = el("div", undefined, "timeline-tools");
+  head.append(el("h2", tr("Readings over time")));
+  const add = el("select");
+  add.id = "panel-add";
+  drawn.delete("panel-add");
+  add.setAttribute("aria-label", tr("Add a graph"));
+  add.addEventListener("change", () => { document.getElementById("panel-add-button").disabled = !add.value; });
+  const tool = (id, label, action) => {
+    const button = el("button", tr(label));
+    button.type = "button";
+    button.id = id;
+    button.addEventListener("click", action);
+    return button;
+  };
+  tools.append(add, tool("panel-add-button", "Add", () => setPanels([...chosenPanels().map(column => column.id), add.value])), tool("zoom-in", "Zoom in", () => zoom(0.4)), tool("zoom-out", "Zoom out", () => zoom(2.5)), tool("zoom-all", "Show all", () => showRange(0, recording.length)));
+  const plots = el("div", undefined, "plots");
+  plots.id = "plots";
+  const scrub = el("input", undefined, "scrub");
+  Object.assign(scrub, {id: "scrub", type: "range", step: "any"});
+  scrub.setAttribute("aria-label", tr("Moment in the recording"));
+  scrub.addEventListener("input", () => moveCursor(Number(scrub.value)));
+  scrub.addEventListener("keydown", event => {
+    const step = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    moveCursor(recordingPlace.at + step * (recordingPlace.to - recordingPlace.from) / 100);
+  });
+  graphs.append(head, el("p", tr("Point at a graph to read every value at that moment. Drag across it to look closer."), "needs"), tools, plots, scrub);
+  watchPlots(plots);
+
+  const values = el("section");
+  values.append(Object.assign(el("h2"), {id: "moment-title"}), Object.assign(el("div", undefined, "values"), {id: "moment-values"}));
+  parts.push(graphs, values);
+  if (recording.kind !== "moment") {
+    const noticed = el("section");
+    noticed.append(el("h2", tr("What Fahis noticed")));
+    if (recording.findings.length) noticed.append(...recording.findings.map(item => findingRow(item, false)));
+    else noticed.append(el("p", tr("Too short to judge. Fahis needs a warm engine and a few minutes of readings."), "dim"));
+    parts.push(noticed);
+  }
+  fill(view, parts);
+  renderMomentRows();
+  drawPanels();
+}
+
+function lastAt(times, time) {
+  let low = 0, high = times.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (times[middle] <= time) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+function niceTicks(low, high, count) {
+  const raw = (high - low) / count || 1, power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(size => size * power).find(size => size >= raw * 0.999);
+  const ticks = [];
+  for (let value = Math.ceil(low / step - 1e-6) * step; value <= high + step * 1e-6; value += step) ticks.push(Number(value.toPrecision(12)));
+  return ticks;
+}
+
+function svgPart(name, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function plotSvg(width, height) {
+  const svg = svgPart("svg", {class: "plot", viewBox: `0 0 ${width} ${height}`, height, "aria-hidden": "true"});
+  return svg;
+}
+
+function plotScales(width, low, high) {
+  const {from, to} = recordingPlace, inner = width - PLOT.left - PLOT.right, tall = PLOT.height - PLOT.top - PLOT.bottom;
+  return {x: time => PLOT.left + Math.min(Math.max((time - from) / (to - from), 0), 1) * inner,
+          y: value => PLOT.top + (1 - (value - low) / (high - low)) * tall};
+}
+
+function visibleRange(column) {
+  const first = Math.max(lastAt(column.times, recordingPlace.from), 0), last = Math.max(lastAt(column.times, recordingPlace.to), first);
+  let low = Infinity, high = -Infinity;
+  for (let index = first; index <= last; index++) {
+    low = Math.min(low, column.numbers[index]);
+    high = Math.max(high, column.numbers[index]);
+  }
+  return {first, last, low, high};
+}
+
+function tracePath(column, range, scales) {
+  const parts = [];
+  let pixel = null, lowest = 0, highest = 0, final = 0;
+  const finish = () => {
+    if (lowest !== highest) parts.push(`V${scales.y(lowest).toFixed(1)}V${scales.y(highest).toFixed(1)}V${scales.y(final).toFixed(1)}`);
+  };
+  for (let index = range.first; index <= range.last; index++) {
+    const value = column.numbers[index], at = Math.round(scales.x(column.times[index]));
+    if (at === pixel) {
+      lowest = Math.min(lowest, value);
+      highest = Math.max(highest, value);
+    } else {
+      if (pixel !== null) finish();
+      parts.push(pixel === null ? `M${at} ${scales.y(value).toFixed(1)}` : `H${at}V${scales.y(value).toFixed(1)}`);
+      pixel = at;
+      lowest = highest = value;
+    }
+    final = value;
+  }
+  finish();
+  return `${parts.join("")}H${scales.x(recordingPlace.to).toFixed(1)}`;
+}
+
+function drawPanels() {
+  const plots = document.getElementById("plots");
+  if (!recording || !plots) return;
+  const width = Math.max(Math.round(plots.clientWidth), 240), panels = chosenPanels(), {from, to} = recordingPlace;
+  recording.panels = [];
+  const steps = Math.max(2, Math.floor((width - PLOT.left - PLOT.right) / 90));
+  const step = TIME_STEPS.find(size => (to - from) / size <= steps) || TIME_STEPS.at(-1);
+  const marks = [];
+  for (let time = Math.ceil(from / step) * step; time <= to + 1e-9; time += step) marks.push(time);
+  const nodes = panels.map(column => {
+    const range = visibleRange(column), pad = (range.high - range.low) * 0.06 || Math.max(Math.abs(range.high) * 0.02, 1);
+    const low = range.low - pad, high = range.high + pad, scales = plotScales(width, low, high);
+    const panel = el("div"), title = el("div", undefined, "panel-head"), now = el("b");
+    const remove = el("button", tr("Remove"), "small");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `${tr("Remove")} ${column.name}`);
+    remove.addEventListener("click", () => setPanels(chosenPanels().map(item => item.id).filter(id => id !== column.id)));
+    title.append(el("span", column.name), now, el("span", shown(tr("lowest {low}, highest {high}", {low: range.low, high: range.high})), "needs"), remove);
+    const svg = plotSvg(width, PLOT.height);
+    for (const time of marks) svg.append(svgPart("line", {class: "grid", x1: scales.x(time), x2: scales.x(time), y1: PLOT.top, y2: PLOT.height - PLOT.bottom}));
+    for (const value of niceTicks(low, high, 5)) {
+      svg.append(svgPart("line", {class: "grid", x1: PLOT.left, x2: width - PLOT.right, y1: scales.y(value), y2: scales.y(value)}),
+                 svgPart("text", {x: PLOT.left - 8, y: scales.y(value) + 4, "text-anchor": "end"}, value.toLocaleString("en-US")));
+    }
+    if (typeof recording.after === "number" && recording.after >= from && recording.after <= to) {
+      const x = scales.x(recording.after), late = x > width - 120;
+      svg.append(svgPart("line", {class: "mark", x1: x, x2: x, y1: PLOT.top, y2: PLOT.height - PLOT.bottom}),
+                 svgPart("text", {x: late ? x - 8 : x + 8, y: PLOT.top + 11, "text-anchor": late ? "end" : "start"}, recording.panels.length ? "" : tr("Noticed here")));
+    }
+    const chosen = svgPart("rect", {class: "chosen", y: PLOT.top, height: PLOT.height - PLOT.top - PLOT.bottom, x: 0, width: 0});
+    const cursor = svgPart("line", {class: "cursor", y1: PLOT.top, y2: PLOT.height - PLOT.bottom}), dot = svgPart("circle", {class: "dot", r: 5});
+    svg.append(svgPart("path", {class: "trace", d: tracePath(column, range, scales)}), chosen, cursor, dot);
+    panel.append(title, svg);
+    recording.panels.push({column, scales, now, cursor, dot, chosen});
+    return panel;
+  });
+  const axis = plotSvg(width, PLOT.axis), across = plotScales(width, 0, 1).x;
+  for (const time of marks) axis.append(svgPart("text", {x: across(time), y: 14, "text-anchor": "middle"}, clock(time)));
+  fill(plots, panels.length ? [...nodes, axis] : [el("p", tr("No graph chosen. Add one above."), "dim")]);
+  fillChoices("panel-add", recording.columns.filter(column => column.times.length && !panels.includes(column)).map(column => [column.id, column.name]), panels.length >= MAX_PANELS);
+  const scrub = document.getElementById("scrub");
+  Object.assign(scrub, {min: from, max: to});
+  scrub.style.marginLeft = `${PLOT.left - PLOT.thumb}px`;
+  scrub.style.width = `${width - PLOT.left - PLOT.right + 2 * PLOT.thumb}px`;
+  document.getElementById("zoom-out").disabled = document.getElementById("zoom-all").disabled = from <= 0 && to >= recording.length;
+  document.getElementById("zoom-in").disabled = to - from <= 2;
+  moveCursor(recordingPlace.at);
+}
+
+function showRange(from, to) {
+  const wide = Math.min(Math.max(to - from, 1), recording.length);
+  recordingPlace.from = Math.min(Math.max(from, 0), recording.length - wide);
+  recordingPlace.to = recordingPlace.from + wide;
+  drawPanels();
+}
+
+function zoom(factor) {
+  const {from, to, at} = recordingPlace, wide = (to - from) * factor;
+  showRange(at - wide / 2, at + wide / 2);
+}
+
+function moveCursor(time) {
+  recordingPlace.at = Math.min(Math.max(time, recordingPlace.from), recordingPlace.to);
+  if (!cursorFrame) cursorFrame = requestAnimationFrame(drawCursor);
+}
+
+function drawCursor() {
+  cursorFrame = 0;
+  const scrub = document.getElementById("scrub");
+  if (!recording || !recording.panels || !scrub) return;
+  const {at, from, to} = recordingPlace, spoken = [];
+  for (const {column, scales, now, cursor, dot} of recording.panels) {
+    const index = lastAt(column.times, at), text = index < 0 ? "-" : `${ltr(column.numbers[index])} ${column.unit}`.trim();
+    now.textContent = text;
+    cursor.setAttribute("x1", scales.x(at));
+    cursor.setAttribute("x2", scales.x(at));
+    dot.setAttribute("visibility", index < 0 ? "hidden" : "visible");
+    if (index >= 0) {
+      dot.setAttribute("cx", scales.x(at));
+      dot.setAttribute("cy", scales.y(column.numbers[index]));
+    }
+    spoken.push(`${column.name} ${text}`);
+  }
+  const time = clock(at, to - from < 60 ? 0.1 : 1);
+  scrub.value = at;
+  scrub.setAttribute("aria-valuetext", [time, ...spoken].join(tr(", ")));
+  document.getElementById("moment-title").textContent = tr("Every value at {time}", {time: `\u2066${time}\u2069`});
+  for (const [column, node] of recording.shown) {
+    const row = lastAt(recording.times, at), index = column.rows ? lastAt(column.rows, row) : row;
+    let text = "-", old = false;
+    if (index >= 0) {
+      const age = at - recording.times[column.rows ? column.rows[index] : index];
+      text = typeof column.values[index] === "number" ? `${column.values[index]} ${column.unit}`.trim() : column.values[index];
+      old = age >= OLD_READING_SECONDS;
+      if (old) text += ` (${tr("{seconds} seconds earlier", {seconds: Math.round(age)})})`;
+    }
+    put(node, text);
+    node.className = old ? "val stale" : "val";
+  }
+}
+
+function renderMomentRows() {
+  recording.shown = [];
+  fill(document.getElementById("moment-values"), Object.keys(SYSTEM_NAMES).filter(id => recording.columns.some(column => column.system === id)).map(id => {
+    const group = el("div", undefined, "value-group"), head = el("div", undefined, "value-head");
+    head.append(icon(id), el("span", tr(SYSTEM_NAMES[id])));
+    group.append(head, ...recording.columns.filter(column => column.system === id).map(column => {
+      const line = row(column.name, "-");
+      recording.shown.push([column, line.lastElementChild]);
+      return line;
+    }));
+    return group;
+  }));
+}
+
+function watchPlots(plots) {
+  let began = null;
+  const place = event => {
+    const box = plots.getBoundingClientRect(), {from, to} = recordingPlace;
+    const share = (event.clientX - box.left - PLOT.left) / (box.width - PLOT.left - PLOT.right);
+    return from + Math.min(Math.max(share, 0), 1) * (to - from);
+  };
+  const paint = (from, to) => {
+    for (const {scales, chosen} of recording.panels) {
+      chosen.setAttribute("x", scales.x(Math.min(from, to)));
+      chosen.setAttribute("width", Math.abs(scales.x(to) - scales.x(from)));
+    }
+  };
+  plots.addEventListener("pointerdown", event => {
+    if (event.button || !event.target.closest("svg")) return;
+    began = {time: place(event), x: event.clientX};
+    plots.setPointerCapture(event.pointerId);
+    moveCursor(began.time);
+  });
+  plots.addEventListener("pointermove", event => {
+    if (!began && !event.target.closest("svg")) return;
+    const time = place(event);
+    moveCursor(time);
+    if (began) paint(began.time, time);
+  });
+  plots.addEventListener("pointerup", event => {
+    if (!began) return;
+    const {time, x} = began, end = place(event);
+    began = null;
+    paint(time, time);
+    if (Math.abs(event.clientX - x) >= 12) showRange(Math.min(time, end), Math.max(time, end));
+  });
+  plots.addEventListener("pointercancel", () => {
+    if (began) paint(began.time, began.time);
+    began = null;
+  });
+  let drawnWidth = 0;
+  new ResizeObserver(() => {
+    if (!plots.clientWidth || plots.clientWidth === drawnWidth) return;
+    drawnWidth = plots.clientWidth;
+    drawPanels();
+  }).observe(plots);
 }
 
 async function toggleRecording() {
+  const error = document.getElementById("recording-error");
+  error.hidden = true;
   try {
     await post("/api/record", {on: !(lastState && lastState.recording && lastState.recording.on)});
   } catch (problem) {
-    document.getElementById("recording-status").textContent = problem.message;
+    error.textContent = problem.message;
+    error.hidden = false;
   }
 }
+
+function textDirection(text) {
+  return /[\u0600-\u06ff]/.test(text) ? "rtl" : "ltr";
+}
+
+const CODE_SHAPE = /^\s*([PCBU][0-3][0-9A-F]{3})(-[0-9A-F]{2})?\s*$/i;
+let lookupShown = null, lookupAsked = 0;
 
 function openLookup(code) {
   document.getElementById("lookup-code").value = code;
   location.hash = "#/lookup";
-  runLookup(code);
+  lookUp(code);
+}
+
+function lookUp(text, from = null) {
+  const code = text.match(CODE_SHAPE);
+  lookupShown = {text, from};
+  return code ? runLookup(code[1].toUpperCase(), from) : searchCodes(text);
+}
+
+function lookupProblem(text) {
+  const error = document.getElementById("lookup-error");
+  error.textContent = text;
+  error.hidden = !text;
+}
+
+async function searchCodes(text) {
+  const result = document.getElementById("lookup-result"), asked = ++lookupAsked;
+  lookupProblem("");
+  if (!text.trim()) {
+    fill(result, []);
+    lookupProblem(tr("Enter a code like P0420, or words such as oxygen sensor."));
+    return;
+  }
+  let found;
+  try {
+    found = await api("GET", "/api/dtc/search", {text, lang: language});
+  } catch (problem) {
+    if (asked === lookupAsked) lookupProblem(problem.message);
+    return;
+  }
+  if (asked !== lookupAsked) return;
+  if (!found.total) {
+    fill(result, [el("p", tr("No code matches those words. Try fewer or simpler words."), "dim")]);
+    return;
+  }
+  const count = tr("Codes found: {count}", {count: found.total});
+  const more = found.total > found.codes.length ? ` · ${tr("Showing the first {count}. Search to narrow the list.", {count: found.codes.length})}` : "";
+  fill(result, [el("p", count + more, "dim"), ...found.codes.map(item => {
+    const line = el("div", undefined, "fault"), link = el("button", item.code, "link quiet"), title = el("span", item.title);
+    link.type = "button";
+    link.addEventListener("click", () => {
+      document.getElementById("lookup-code").value = item.code;
+      lookUp(item.code, text);
+    });
+    title.dir = "auto";
+    line.append(link, title, systemTag(item.system, false));
+    return line;
+  })]);
 }
 
 function planNodes(plans) {
@@ -1670,15 +2491,24 @@ function planNodes(plans) {
   return nodes;
 }
 
-async function runLookup(code) {
-  const error = document.getElementById("lookup-error");
-  const result = document.getElementById("lookup-result");
-  error.hidden = true;
+async function runLookup(code, from) {
+  const result = document.getElementById("lookup-result"), asked = ++lookupAsked;
+  lookupProblem("");
   try {
     const data = await api("GET", "/api/dtc", {code, lang: language});
+    if (asked !== lookupAsked) return;
     const heading = el("h3");
     heading.append(el("bdi", data.code, "code"), " ", el("bdi", data.title));
     const nodes = [heading];
+    if (from) {
+      const back = el("button", tr("Back to the list"));
+      back.type = "button";
+      back.addEventListener("click", () => {
+        document.getElementById("lookup-code").value = from;
+        lookUp(from);
+      });
+      nodes.unshift(back);
+    }
     if (data.oem.length) {
       nodes.push(el("h4", tr("Manufacturer meaning")));
       const list = el("ul");
@@ -1693,7 +2523,7 @@ async function runLookup(code) {
     } else {
       const description = el("p", data.description);
       description.dir = "ltr";
-      nodes.push(description);
+      if (language === "en") nodes.push(description);
       const tags = el("div");
       for (const [flag, label] of Object.entries(FLAGS)) {
         if (data.flags[flag]) tags.append(el("span", tr(label), "tag"));
@@ -1702,7 +2532,7 @@ async function runLookup(code) {
       if (data.causes.length) {
         nodes.push(el("h4", tr("Common causes")));
         const list = el("ul");
-        list.dir = "ltr";
+        list.dir = textDirection(data.causes[0].text);
         for (const cause of data.causes) {
           const item = el("li", cause.text);
           item.append(el("span", ` (${tr(LIKELIHOOD[cause.likelihood] || "Possible")})`, "dim"));
@@ -1713,18 +2543,23 @@ async function runLookup(code) {
       if (data.symptoms.length) {
         nodes.push(el("h4", tr("Symptoms")));
         const list = el("ul");
-        list.dir = "ltr";
+        list.dir = textDirection(data.symptoms[0]);
         for (const symptom of data.symptoms) list.append(el("li", symptom));
         nodes.push(list);
+      }
+      if (language !== "en") {
+        const more = el("details", undefined, "test-group");
+        more.append(el("summary", tr("Technical background, in English")), description);
+        nodes.push(more);
       }
       if (data.reviewed) nodes.push(el("p", tr("Checked by OBDex reviewers on {date}", {date: data.reviewed}), "needs"));
     }
     nodes.push(...planNodes(data.plans));
     fill(result, nodes);
   } catch (problem) {
+    if (asked !== lookupAsked) return;
     fill(result, []);
-    error.textContent = problem.message;
-    error.hidden = false;
+    lookupProblem(problem.message);
   }
 }
 
@@ -1740,6 +2575,16 @@ function fillIfChanged(id, signature, build) {
   const focused = parent.contains(document.activeElement) ? [...parent.querySelectorAll(focusable)].indexOf(document.activeElement) : -1;
   fill(parent, build());
   if (focused >= 0) parent.querySelectorAll(focusable)[focused]?.focus();
+}
+
+function refresh(id, layout, build, selector, texts) {
+  fillIfChanged(id, JSON.stringify([layout, language]), build);
+  document.getElementById(id).querySelectorAll(selector).forEach((node, index) => put(node, texts[index]));
+}
+
+function showRows(id, items) {
+  refresh(id, items.map(([label]) => label), () => items.map(([label]) => row(label, "")), ".val", items.map(([, text]) => text));
+  document.getElementById(id).querySelectorAll(".val").forEach((node, index) => { node.className = `val ${items[index][2] || ""}`; });
 }
 
 function systemStatus(system) {
@@ -1804,15 +2649,18 @@ function renderSystems(state) {
       return line;
     }))];
   });
-  const rows = system.values.map(v => row(v.name, v.note ? `${v.text} (${v.note})` : v.text, v.note ? "stale" : ""));
-  const box = el("div", undefined, "values");
-  box.append(...rows);
-  const freezeRows = freeze ? freeze.values.map(v => row(v.name, `${v.text} ${v.unit}`.trim())) : [];
-  fill(document.getElementById("system-values"), [
-    ...(rows.length ? [part(tr("Readings"), [box])] : []),
-    ...(freeze ? [part(tr("Freeze frame for {code}: {description}", {code: freeze.code, description: freeze.description}), freezeRows)] : []),
-    ...(!rows.length && !system.faults.length && !system.checks.length && !system.results.length ? [el("p", tr("The car didn't report anything for this system."), "dim")] : []),
-  ]);
+  const silent = !system.values.length && !system.faults.length && !system.checks.length && !system.results.length;
+  refresh("system-values", [open, system.values.map(v => v.name), freeze, silent], () => {
+    const box = el("div", undefined, "values now");
+    box.append(...system.values.map(v => row(v.name, "")));
+    return [
+      ...(system.values.length ? [part(tr("Readings"), [box])] : []),
+      ...(freeze ? [part(tr("Freeze frame for {code}: {description}", {code: freeze.code, description: freeze.description}),
+                         freeze.values.map(v => row(v.name, `${v.text} ${v.unit}`.trim())))] : []),
+      ...(silent ? [el("p", tr("The car didn't report anything for this system."), "dim")] : []),
+    ];
+  }, ".now .val", system.values.map(v => v.note ? `${v.text} (${v.note})` : v.text));
+  document.querySelectorAll("#system-values .now .val").forEach((node, index) => node.classList.toggle("stale", Boolean(system.values[index].note)));
   fillIfChanged("system-checks", JSON.stringify([system.checks, system.results, open, language]), () => {
     const nodes = [];
     if (system.checks.length) {
@@ -1822,7 +2670,7 @@ function renderSystems(state) {
     if (system.results.length) {
       nodes.push(part(tr("Detailed self-test results"), system.results.flatMap(group => group.tests.map(test => {
         const line = el("div", undefined, "test-row");
-        line.append(el("span", `${group.name}, ${test.test}`, "dim"), el("span", test.value, "num"), el("span", test.limits, "num dim"),
+        line.append(el("span", `${group.name}${tr(", ")}${test.test}`, "dim"), el("span", test.value, "num"), el("span", test.limits, "num dim"),
                     el("span", tr(TEST_STATES[test.state]), TEST_TONES[test.state]));
         return line;
       }))));
@@ -1835,7 +2683,8 @@ function renderSystems(state) {
 const ECU_STATES = {answering: ["Answering", "pill good"], busy: ["Busy", "pill warn"], silent: ["Didn't answer this time", "pill"]};
 
 function renderEcus(ecus) {
-  fillIfChanged("ecus", JSON.stringify([ecus.map(ecu => ({...ecu, quiet: ecu.quiet === null ? null : ecu.quiet > 30})), language]), () => ecus.map(ecu => {
+  const heard = ecus.filter(ecu => ecu.quiet !== null && ecu.quiet !== undefined);
+  refresh("ecus", ecus.map(ecu => ({...ecu, quiet: heard.includes(ecu)})), () => ecus.map(ecu => {
     const card = el("section");
     const head = el("div", undefined, "ecu-head");
     const [stateText, tone] = ECU_STATES[ecu.state];
@@ -1843,9 +2692,7 @@ function renderEcus(ecus) {
     card.append(head, row(tr("Address"), ecu.header));
     if (ecu.warning) card.append(el("p", ecu.warning, "notice"));
     for (const text of ecu.changes || []) card.append(el("p", text, "notice"));
-    if (ecu.quiet !== null && ecu.quiet !== undefined) {
-      card.append(row(tr("Last answered"), tr("{seconds} seconds ago", {seconds: ecu.quiet}), ecu.quiet > 30 ? "warn" : ""));
-    }
+    if (heard.includes(ecu)) card.append(row(tr("Last answered"), "", "heard"));
     for (const item of ecu.rows) card.append(row(item.label, item.text));
     const faults = el("a", ecu.faults.length ? tr("Faults: {count}", {count: ecu.faults.length}) : tr("See fault codes"), ecu.faults.length ? "button danger" : "button");
     faults.href = "#/faults";
@@ -1853,7 +2700,8 @@ function renderEcus(ecus) {
     card.append(faults);
     if (!ecu.rows.length) card.append(el("p", tr("This computer hasn't reported any details."), "dim"));
     return card;
-  }));
+  }), ".heard", heard.map(ecu => tr("{seconds} seconds ago", {seconds: ecu.quiet})));
+  document.querySelectorAll("#ecus .heard").forEach((node, index) => node.classList.toggle("warn", heard[index].quiet > 30));
 }
 
 const FINDING_STATES = {bad: ["Check this", "pill bad"], warn: ["Worth a look", "pill warn"], good: ["Looks fine", "pill good"], unknown: ["Not enough data yet", "pill"]};
@@ -1862,7 +2710,7 @@ function findingRow(item, showSystem = true) {
   const line = el("div", undefined, "finding-row");
   const [label, tone] = FINDING_STATES[item.state];
   const about = el("div");
-  about.append(el("b", item.title), el("span", item.text, item.state === "unknown" ? "dim" : ""));
+  about.append(el("b", item.title), el("span", shown(item.text), item.state === "unknown" ? "dim" : ""));
   line.append(el("span", tr(label), tone), about);
   if (showSystem) {
     const tags = el("div", undefined, "fault-tags");
@@ -1885,24 +2733,27 @@ function renderAnalysis(analysis) {
   fillIfChanged("moments", JSON.stringify([analysis.moments, language]), () => analysis.moments.map(moment => {
     const line = el("div", undefined, "finding-row");
     const about = el("div");
-    const file = el("span", moment.file, "dim");
-    file.dir = "ltr";
-    about.append(el("b", moment.reason), file);
+    const open = el("a", tr("Open this recording"), "button small");
+    open.href = `#/recordings/${moment.name}`;
+    about.append(el("b", moment.reason), open);
     line.append(el("span", shortTime(moment.time), "pill"), about);
     return line;
   }));
-  fill(document.getElementById("drive-stats"), analysis.drive.map(item => {
+  refresh("drive-stats", analysis.drive.map(item => item.label), () => analysis.drive.map(item => {
     const node = el("div", undefined, "tile");
-    node.append(el("div", item.label, "label"), el("b", item.text));
+    node.append(el("div", item.label, "label"), el("b"));
     return node;
-  }));
-  const head = el("div", undefined, "range-row head");
-  head.append(el("span", tr("Reading")), el("span", tr("Lowest")), el("span", tr("Average")), el("span", tr("Highest")));
-  fill(document.getElementById("value-ranges"), analysis.ranges.length ? [head, ...analysis.ranges.map(item => {
-    const line = el("div", undefined, "range-row");
-    line.append(el("span", item.unit ? `${item.name} (${item.unit})` : item.name), el("span", item.low), el("span", item.average), el("span", item.high));
-    return line;
-  })] : [el("p", tr("Readings appear here after a few updates."), "dim")]);
+  }), "b", analysis.drive.map(item => item.text));
+  refresh("value-ranges", analysis.ranges.map(item => item.name), () => {
+    if (!analysis.ranges.length) return [el("p", tr("Readings appear here after a few updates."), "dim")];
+    const head = el("div", undefined, "range-row head");
+    head.append(el("span", tr("Reading")), el("span", tr("Lowest")), el("span", tr("Average")), el("span", tr("Highest")));
+    return [head, ...analysis.ranges.map(item => {
+      const line = el("div", undefined, "range-row");
+      line.append(el("span", item.unit ? `${item.name} (${item.unit})` : item.name), el("span", undefined, "figure"), el("span", undefined, "figure"), el("span", undefined, "figure"));
+      return line;
+    })];
+  }, ".figure", analysis.ranges.flatMap(item => [item.low, item.average, item.high]));
 }
 
 function renderEcuTools(tools) {
@@ -1949,11 +2800,26 @@ async function copyText(text) {
 }
 
 const EXPLORER_STATES = {answered: ["Answered", "pill good"], empty: ["Empty", "pill"], refused: ["Refused", "pill"], silent: ["Silent", "pill"]};
-let explorerFilter = "answered";
+let explorerFilter = "answered", explorerMap = null, explorerShown = null, explorerAsked = null;
 
-function renderExplorer(found) {
-  const shown = found && [found.time, found.compared, found.deep, found.modules.length];
-  fillIfChanged("explorer-map", JSON.stringify([shown, explorerFilter, language]), () => {
+async function loadExplorer(version) {
+  const wanted = JSON.stringify([version, language]);
+  if (currentPage() !== "explorer" || wanted === explorerShown || wanted === explorerAsked) return;
+  explorerAsked = wanted;
+  try {
+    const found = version ? await api("GET", "/api/explorer", {lang: language}) : null;
+    if (wanted === explorerAsked) {
+      explorerMap = found;
+      explorerShown = wanted;
+      renderExplorer();
+    }
+  } catch (error) {}
+  explorerAsked = null;
+}
+
+function renderExplorer() {
+  const found = explorerMap;
+  fillIfChanged("explorer-map", JSON.stringify([explorerShown, explorerFilter]), () => {
     if (!found) return [el("p", tr("No map yet. Press Map the computers to start."), "dim")];
     const head = el("section");
     head.append(el("h2", tr("Computers found")),
@@ -1964,7 +2830,7 @@ function renderExplorer(found) {
       const chip = el("button", tr(state === "all" ? "All" : EXPLORER_STATES[state][0]), "filter-chip");
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(state === explorerFilter));
-      chip.addEventListener("click", () => { explorerFilter = state; redraw(); });
+      chip.addEventListener("click", () => { explorerFilter = state; renderExplorer(); });
       filters.append(chip);
     }
     head.append(filters);
@@ -1981,10 +2847,12 @@ function renderExplorer(found) {
         const line = el("div", undefined, item.changed ? "item-row changed" : "item-row");
         const [label, tone] = EXPLORER_STATES[item.state];
         const what = el("span", item.names || tr(item.service === "21" ? "Older-style item" : "Unnamed item"), item.names ? "" : "dim");
-        const value = el("span");
-        value.append(el("span", item.text || "-"));
+        const value = el("span"), text = el("span", item.text || "-");
+        text.dir = "auto";
+        value.append(text);
         if (item.changed || (item.raw && item.raw !== item.text)) value.append(el("div", item.changed ? `${item.before} → ${item.raw}` : item.raw, "raw"));
-        line.append(el("span", item.request, "code"), what, value, el("span", tr(item.changed ? "Changed" : label), item.changed ? "pill warn" : tone));
+        line.append(el("span", item.request, "code"), what, value,
+                    el("span", tr(item.changed ? "Changed" : item.missed ? "No answer this time" : label), item.changed ? "pill warn" : item.missed ? "pill" : tone));
         box.append(line);
       }
       sections.push(box);
@@ -1996,9 +2864,9 @@ function renderExplorer(found) {
 
 function renderHealth(state) {
   const faults = state.systems.flatMap(system => system.faults).filter(fault => fault.now).length;
-  const light = Object.values(state.monitors).some(monitor => monitor.mil);
+  const {light, unread} = state;
   const tests = Object.values(state.monitors).flatMap(monitor => monitor.tests);
-  const attention = light || faults > 0;
+  const attention = light || faults > 0, partly = !attention && (light === null || unread.length > 0);
   const fact = (value, label) => {
     const node = el("div");
     node.append(el("b", value), el("span", label));
@@ -2006,20 +2874,23 @@ function renderHealth(state) {
   };
   const box = document.getElementById("health");
   box.classList.toggle("attention", attention);
+  box.classList.toggle("unread", partly);
   const noticed = state.analysis.attention;
-  const signature = JSON.stringify([attention, light, faults, tests.filter(test => test[1]).length, tests.length, state.voltage, noticed, language]);
+  const signature = JSON.stringify([attention, light, unread, faults, tests.filter(test => test[1]).length, tests.length, state.voltage, noticed, language]);
   fillIfChanged("health", signature, () => {
     const facts = el("div", undefined, "health-facts");
-    facts.append(fact(tr(light ? "ON" : "off"), tr("Check engine light")), fact(String(faults), tr("Faults reported now")),
-                 fact(`${tests.filter(test => test[1]).length} / ${tests.length}`, tr("Self-tests finished")), fact(state.voltage, tr("Voltage at adapter (approximate)")),
+    facts.append(fact(light === null ? "-" : tr(light ? "ON" : "off"), tr("Check engine light")), fact(String(faults), tr("Faults reported now")),
+                 fact(ltr(`${tests.filter(test => test[1]).length} / ${tests.length}`), tr("Self-tests finished")), fact(state.voltage, tr("Voltage at adapter (approximate)")),
                  fact(String(noticed), tr("Things worth a look")));
     const actions = el("div", undefined, "health-actions");
     const faultsLink = Object.assign(el("a", tr("See fault codes"), attention ? "button primary" : "button"), {href: "#/faults"});
     const systemsLink = Object.assign(el("a", tr("Explore car systems"), attention ? "button" : "button primary"), {href: "#/systems"});
     actions.append(faultsLink, systemsLink, Object.assign(el("a", tr("See the analysis"), "button"), {href: "#/analysis"}));
     const title = el("div", undefined, "health-title");
-    title.append(icon(attention ? "page_faults" : "safe"), el("span", tr(attention ? "Needs attention" : "No faults reported")));
-    return [title, facts, actions];
+    title.append(icon(attention || partly ? "page_faults" : "safe"), el("span", tr(attention ? "Needs attention" : partly ? "Not everything was read" : "No faults reported")));
+    const missing = [unread.length ? tr("No answer to the request for fault codes: {modules}. Fahis asks again every minute.", {modules: unread.join(tr(", "))}) : "",
+                     light === null ? tr("The engine computer didn't say whether the check engine light is on.") : ""].filter(Boolean);
+    return [title, ...(missing.length ? [el("p", missing.join(" "))] : []), facts, actions];
   });
 }
 
@@ -2059,8 +2930,8 @@ function renderValues(values) {
       && (valueFilter === "all" || v.system === valueFilter) && (!search || v.name.toLowerCase().includes(search))));
     if (shown.length === wanted.length) {
       wanted.forEach((v, index) => {
-        const text = valueText(v), className = "val " + valueTone(v);
-        if (shown[index].textContent !== text) shown[index].textContent = text;
+        const className = "val " + valueTone(v);
+        put(shown[index], valueText(v));
         if (shown[index].className !== className) shown[index].className = className;
       });
       return;
@@ -2089,11 +2960,13 @@ function renderCopyState(state) {
     document.getElementById("copy-text").textContent =
       tr("Car copy: saved data from {time}, not a live car. Nothing here changes your saved cars.", {time: shortTime(state.copy.saved)});
   }
-  document.getElementById("copy-save").disabled = !state.can_save_copy;
+  document.getElementById("copy-save").disabled = !state.can_save_copy || savingCopy;
   const why = document.getElementById("copy-why");
   why.hidden = Boolean(state.can_save_copy);
   why.textContent = tr(state.copy ? "You're viewing a copy, so there's no car to save." : "Connect to a car and wait for it to finish reading, then you can save a copy.");
 }
+
+let savingCopy = false;
 
 async function loadCopies() {
   let copies = [];
@@ -2114,32 +2987,42 @@ async function loadCopies() {
         showCopyNote(error.message);
       }
     });
-    const buttons = el("div", undefined, "car-actions");
+    const buttons = el("div", undefined, "car-actions"), which = `${copy.name || tr("Car")} ${shortTime(copy.saved)}`;
+    open.append(el("span", ` ${which}`, "sr-only"));
     buttons.append(open, confirmButton(tr("Delete"), async () => {
       await post("/api/copy/delete", {file: copy.file, lang: language});
       await loadCopies();
-    }));
+    }, which));
     line.append(about, buttons);
     return line;
   }) : [el("p", tr("No car copies yet. Connect to a car, then choose Save car copy."), "dim")]);
 }
 
-function confirmButton(label, action) {
-  const button = el("button", label, "danger small");
+function confirmButton(label, action, which = "") {
+  const button = el("button", undefined, "danger small"), words = el("span", label);
   button.type = "button";
-  let armed = false;
-  button.addEventListener("click", async () => {
+  button.append(words, el("span", ` ${which}`, "sr-only"));
+  let armed = false, timer = 0;
+  const rest = () => { armed = false; words.textContent = label; };
+  button.addEventListener("click", async event => {
+    if (event.detail > 1) return;
+    clearTimeout(timer);
     if (!armed) {
       armed = true;
-      button.textContent = tr("Press again to delete");
-      setTimeout(() => { armed = false; button.textContent = label; }, 4000);
+      words.textContent = tr("Press again to delete");
+      timer = setTimeout(rest, 4000);
       return;
     }
+    button.disabled = true;
     try {
       await action();
+      rest();
     } catch (problem) {
-      button.textContent = problem.message;
+      rest();
+      words.textContent = problem.message;
+      timer = setTimeout(rest, 8000);
     }
+    button.disabled = false;
   });
   return button;
 }
@@ -2170,6 +3053,7 @@ async function changeLink(path) {
   } catch (error) {
     problem.textContent = error.message;
     problem.hidden = false;
+    problem.scrollIntoView({block: "nearest"});
   }
 }
 
@@ -2177,6 +3061,61 @@ function showStatus(tone, text, short = text) {
   const status = document.getElementById("status");
   status.className = tone;
   status.replaceChildren(el("span", text, "long"), el("span", short, "short"));
+}
+
+function adapterNote(text, tone = "dim") {
+  const note = document.getElementById("adapter-find-note");
+  note.textContent = text;
+  note.className = tone;
+  note.hidden = !text;
+}
+
+function signalWord(strength) {
+  return tr(strength >= -65 ? "Strong signal" : strength >= -80 ? "Fair signal" : "Weak signal");
+}
+
+async function findAdapters() {
+  const button = document.getElementById("adapter-find"), list = document.getElementById("adapter-list");
+  button.disabled = true;
+  fill(list, []);
+  adapterNote(tr("Looking, this takes 8 seconds ..."));
+  try {
+    const found = await post("/api/adapters/find", {});
+    adapterNote(found.length ? "" : tr("No device with a name was found. Check the adapter is plugged in, the ignition is ON, and Bluetooth is on."));
+    fill(list, found.map(device => {
+      const line = el("div", undefined, "copy-row"), about = el("div"), name = el("b", device.name);
+      const use = el("button", tr("Use this one"), device.likely ? "primary" : "");
+      name.dir = "auto";
+      about.append(name, el("span", `${signalWord(device.signal)} · \u2066${device.address}\u2069`, "dim"));
+      use.type = "button";
+      use.addEventListener("click", () => chooseAdapter(device));
+      line.append(about, use);
+      return line;
+    }));
+  } catch (problem) {
+    adapterNote(problem.message, "bad");
+  }
+  button.disabled = false;
+}
+
+async function chooseAdapter(device) {
+  try {
+    await post("/api/adapters/choose", device ? {address: device.address, name: device.name} : {});
+    fill(document.getElementById("adapter-list"), []);
+    adapterNote("");
+    document.getElementById("adapter-picker").open = false;
+  } catch (problem) {
+    adapterNote(problem.message, "bad");
+  }
+}
+
+const SESSION_NOTES = ["ecu-note", "check-note", "explore-note", "clear-error"];
+
+function renderAlerts(alerts) {
+  const box = document.getElementById("alerts"), kinds = JSON.stringify([alerts.map(text => text.replace(/\d+([.,]\d+)?/g, "#")), language]);
+  if (drawn.get("alerts") === kinds) return alerts.forEach((text, index) => put(box.children[index], text));
+  fillIfChanged("alerts", kinds, () => alerts.map(alertNode));
+  document.getElementById("alerts-spoken").textContent = alerts.join(" ");
 }
 
 function alertNode(text) {
@@ -2192,22 +3131,32 @@ function render(state) {
   renderLink(state);
   renderCopyState(state);
   renderSavedCars(state.cars);
-  fill(document.getElementById("device"), state.device.map(item => row(item.label, item.text, item.tone)));
+  document.getElementById("record-drives").checked = state.record_drives;
+  const recordingOn = Boolean(state.recording && state.recording.on);
+  if (recordingWasOn !== null && recordingWasOn !== recordingOn && currentPage() === "recordings" && !openRecordingName()) showRecordings();
+  recordingWasOn = recordingOn;
+  showRows("device", state.device.map(item => [item.label, item.text, item.tone]));
   document.getElementById("adapter-note").hidden = !state.device.some(item => item.label === tr("Reported version"));
   updateConnectionViews();
-  fillIfChanged("alerts", JSON.stringify([state.alerts, language]), () => (state.alerts || []).map(alertNode));
+  loadExplorer(state.explorer);
+  renderAlerts(state.alerts || []);
   if (state.session !== shownSession) {
     shownSession = state.session;
+    warningsHeard = null;
+    for (const note of SESSION_NOTES) document.getElementById(note).hidden = true;
     for (const store of [history, graphData]) for (const key of Object.keys(store)) delete store[key];
   }
   if (!state.connected) {
     if (state.link === "off") showStatus("off", tr("Disconnected"));
     else if (state.searching) showStatus("searching", tr("Looking for the adapter ..."), tr("Not connected"));
     else showStatus("searching", tr("Connecting ..."));
-    document.getElementById("waiting-message").textContent = state.message;
+    put(document.getElementById("waiting-message"), state.message);
+    document.getElementById("adapter-chosen").hidden = !state.chosen_adapter;
+    put(document.getElementById("adapter-chosen-text"), state.chosen_adapter ? tr("Looking only for {name}.", {name: `\u2068${state.chosen_adapter}\u2069`}) : "");
     document.getElementById("demo-banner").hidden = true;
     return;
   }
+  hearWarnings(state.warnings || []);
   if (state.link === "stopping") showStatus("", tr("Disconnecting ..."));
   else showStatus("", tr("Connected, updated {time}", {time: state.time}), tr("Connected"));
   document.getElementById("demo-banner").hidden = !state.demo;
@@ -2215,16 +3164,16 @@ function render(state) {
   renderAnalysis(state.analysis);
   renderCarCheck(state.car_check);
   renderEcuTools(state.ecu_tools);
-  renderExplorer(state.explorer);
   renderEcus(state.ecus);
   renderSystems(state);
   renderValueFilter(state);
   renderTiles(state.values);
-  const codesShown = JSON.stringify([state.codes, state.known_modules, Object.values(state.monitors).map(monitor => monitor.mil), language]);
+  const codesShown = JSON.stringify([state.codes, state.known_modules, state.light, language]);
   fillIfChanged("codes", codesShown, () => codeNodes(state));
   fillIfChanged("codes-summary", codesShown, () => codeNodes(state));
   renderRecords(state.module_records || []);
   renderTests(state.test_results || []);
+  renderCounters(state.use_counters || []);
   renderMonitors(state.monitors);
   renderVehicle(state);
   renderValues(state.values);
@@ -2233,32 +3182,35 @@ function render(state) {
   document.getElementById("this-drive-section").hidden = !state.this_drive.length;
   fillIfChanged("this-drive", JSON.stringify([state.this_drive, language]), () => selfTestNodes(state.this_drive, "drive"));
   document.getElementById("more-section").hidden = !state.more.length;
-  fill(document.getElementById("more"), groupedValues(state.more, item => row(item.name, item.text)));
+  fillIfChanged("more", JSON.stringify([state.more, valueFilter, document.getElementById("value-search").value, language]), () => groupedValues(state.more, item => row(item.name, item.text)));
   document.getElementById("raw-section").hidden = !state.raw.length;
-  fill(document.getElementById("raw"), state.raw.map(r => row(`PID ${r.pid}`, r.text)));
+  showRows("raw", state.raw.map(r => [`PID ${r.pid}`, r.text]));
   document.getElementById("freeze-section").hidden = !state.freeze;
   if (state.freeze) {
     document.getElementById("freeze-title").textContent =
       tr("Freeze frame for {code}: {description}", {code: state.freeze.code, description: state.freeze.description});
-    fill(document.getElementById("freeze"), state.freeze.values.map(v => row(v.name, `${v.text} ${v.unit}`.trim())));
+    showRows("freeze", state.freeze.values.map(v => [v.name, `${v.text} ${v.unit}`.trim()]));
     const recheck = document.getElementById("freeze-recheck");
     recheck.hidden = !state.freeze.recheck;
     recheck.textContent = state.freeze.recheck || "";
   }
 }
 
-async function runAction(action, params) {
-  const error = document.getElementById("action-error");
-  error.hidden = true;
+async function runAction(action, params, error = document.getElementById("action-error")) {
+  document.querySelectorAll("#page-commands [role=alert]").forEach(node => { node.hidden = true; });
   location.hash = "#/commands";
   try {
     await post("/api/run", {action, params: params || {}});
-    await refreshJobs();
-    document.getElementById("jobs").scrollIntoView({block: "nearest"});
+    await showNewestJob();
   } catch (problem) {
     error.textContent = problem.message;
     error.hidden = false;
   }
+}
+
+async function showNewestJob() {
+  await refreshJobs();
+  document.querySelector("#jobs .job-head")?.scrollIntoView({block: "nearest"});
 }
 
 async function clearCodes(input, error) {
@@ -2273,15 +3225,18 @@ async function clearCodes(input, error) {
   }
   input.value = "";
   location.hash = "#/commands";
-  await refreshJobs();
+  await showNewestJob();
 }
 
 function renderActions() {
   fill(document.getElementById("actions"), ACTIONS.map(action => {
     const node = el("div", undefined, "action");
     const head = el("div", undefined, "action-head");
-    const run = el("button", tr("Run"), action.danger ? "danger" : "");
+    const run = el("button", tr("Run"), action.danger ? "danger" : ""), error = el("p", undefined, "bad");
     run.type = "button";
+    run.append(el("span", ` ${tr(action.title)}`, "sr-only"));
+    error.setAttribute("role", "alert");
+    error.hidden = true;
     run.dataset.needsConnection = "1";
     run.disabled = !connected;
     head.append(el("span", tr(action.title), "action-title"), run);
@@ -2297,19 +3252,17 @@ function renderActions() {
       const year = labelledInput(tr("Model year (optional)"), "number", "");
       fields.append(name.label, year.label);
       node.append(fields);
-      run.addEventListener("click", () => runAction("profile", {name: name.input.value.trim(), year: year.input.value.trim()}));
+      run.addEventListener("click", () => runAction("profile", {name: name.input.value.trim(), year: year.input.value.trim()}, error));
     } else if (action.id === "clear") {
       const answer = labelledInput(tr("Type CLEAR to confirm"), "text", "");
       answer.input.autocomplete = "off";
-      const error = el("p", undefined, "bad");
-      error.setAttribute("role", "alert");
-      error.hidden = true;
       fields.append(answer.label);
-      node.append(fields, error);
+      node.append(fields);
       run.addEventListener("click", () => clearCodes(answer.input, error));
     } else {
-      run.addEventListener("click", () => runAction(action.id));
+      run.addEventListener("click", () => runAction(action.id, {}, error));
     }
+    node.append(error);
     return node;
   }));
 }
@@ -2331,7 +3284,7 @@ function jobTitle(job) {
   return job.action === "profile" ? `${title}: ${job.params.name}` : title;
 }
 
-let jobsVersion = "", jobsShown = [], jobsRequest = null;
+let jobsVersion = "", jobsShown = [], jobsRequest = null, downloadsSeen = null;
 
 function refreshJobs() {
   if (!jobsRequest) jobsRequest = fetchJobs().finally(() => { jobsRequest = null; });
@@ -2348,16 +3301,39 @@ async function fetchJobs() {
     }
     const signature = jobsVersion + language;
     if (signature !== lastJobs) {
-      const finished = lastJobs && changed && jobsShown.some(job => job.action === "download" && job.status === "done");
       lastJobs = signature;
       renderJobs(jobsShown);
-      if (finished) loadCatalog();
+      const downloaded = jobsShown.filter(job => job.action === "download" && job.status === "done").map(job => job.id);
+      if (downloadsSeen && downloaded.some(id => !downloadsSeen.has(id))) loadCatalog();
+      downloadsSeen = new Set(downloaded);
     }
   } catch (error) {}
 }
 
+function lastLines(output) {
+  return output.split("\n").map(line => line.split("\r").pop()).join("\n").trim();
+}
+
 function jobText(job) {
-  return job.output.split("\n").map(line => line.split("\r").pop()).join("\n").trim();
+  const text = lastLines(job.output);
+  return job.lang === "ar" ? isolated(text) : text;
+}
+
+function jobNode(job) {
+  const node = el("div", undefined, "job"), head = el("div", undefined, "job-head"), stop = el("button", undefined, "small");
+  node.dataset.job = job.id;
+  stop.type = "button";
+  stop.addEventListener("click", async () => {
+    stop.disabled = true;
+    try {
+      await post("/api/job/stop", {id: job.id});
+    } catch (problem) {
+      stop.disabled = false;
+    }
+  });
+  head.append(el("strong"), el("span"), stop);
+  node.append(head);
+  return node;
 }
 
 function renderJobs(jobs) {
@@ -2369,14 +3345,13 @@ function renderJobs(jobs) {
   const kept = new Map([...parent.querySelectorAll(".job")].map(node => [node.dataset.job, node]));
   const follow = [];
   const nodes = jobs.map(job => {
-    let node = kept.get(String(job.id));
-    if (!node) {
-      node = el("div", undefined, "job");
-      node.dataset.job = job.id;
-      node.append(el("div", undefined, "job-head"));
-    }
-    node.querySelector(".job-head").replaceChildren(el("strong", jobTitle(job)),
-                                                    el("span", `${job.started} · ${tr(JOB_STATUS[job.status])}`, `badge ${job.status}`));
+    const node = kept.get(String(job.id)) || jobNode(job), [title, badge, stop] = node.firstElementChild.children;
+    put(title, jobTitle(job));
+    put(badge, `${job.started} · ${tr(JOB_STATUS[job.status])}`);
+    badge.className = `badge ${job.status}`;
+    put(stop, tr("Stop"));
+    stop.setAttribute("aria-label", `${tr("Stop")} ${jobTitle(job)}`);
+    stop.hidden = !job.can_stop;
     const text = jobText(job);
     let pre = node.querySelector("pre");
     if (text && !pre) {
@@ -2400,8 +3375,13 @@ function renderJobs(jobs) {
   for (const pre of follow) pre.scrollTop = pre.scrollHeight;
 }
 
+const MAKES = {Alfa: "Alfa Romeo", Aston: "Aston Martin", DongFeng: "Dongfeng", FIAT: "Fiat", INFINITI: "Infiniti", Land: "Land Rover", Landrover: "Land Rover",
+               Maruti: "Maruti Suzuki", Mercedes: "Mercedes-Benz", NissanInfiniti: "Nissan", Rolls: "Rolls-Royce", SEAT: "Seat", smart: "Smart",
+               Vauxhall: "Vauxhall, Opel", VauxhallOpel: "Vauxhall, Opel", VW: "Volkswagen"};
+
 function makeOf(name) {
-  return name.split("-")[0];
+  const first = name.split("-")[0];
+  return MAKES[first] || first;
 }
 
 async function loadCatalog() {
@@ -2410,7 +3390,7 @@ async function loadCatalog() {
     const select = document.getElementById("catalog-make");
     const chosen = select.value;
     fill(select, [Object.assign(el("option", tr("All makes")), {value: ""}),
-                  ...[...new Set(catalogCars.map(car => makeOf(car.name)))].sort()
+                  ...[...new Set(catalogCars.map(car => makeOf(car.name)))].sort((a, b) => a.localeCompare(b, "en"))
                     .map(make => Object.assign(el("option", make), {value: make}))]);
     select.value = chosen;
     renderCatalog();
@@ -2477,37 +3457,86 @@ function catalogActions(car) {
   return actions;
 }
 
-async function loadReports() {
-  try {
-    const reports = await api("GET", "/api/reports");
-    const parent = document.getElementById("reports");
-    if (!reports.length) {
-      fill(parent, [el("p", tr("No reports yet. Run a report or a scan to create one."), "dim")]);
-      return;
-    }
-    fill(parent, reports.map(report => {
-      const node = el("div", undefined, "report-row");
-      const name = el("span", `${report.time}  ${report.name}`);
-      name.dir = "ltr";
-      const open = el("button", tr("Open"), "small");
-      open.type = "button";
-      open.addEventListener("click", async () => {
-        const text = document.getElementById("report-text");
-        let data;
-        try {
-          data = await api("GET", "/api/report", {name: report.name});
-        } catch (problem) {
-          data = {text: problem.message};
-        }
-        text.textContent = data.text;
-        text.dir = /[؀-ۿ]/.test(data.text) ? "rtl" : "ltr";
-        text.hidden = false;
-      });
-      node.append(name, open);
-      return node;
-    }));
-  } catch (error) {}
+const REPORT_KINDS = {report: "Full report", modules: "Scan modules", profile: "Read a car profile", check: "Used-car check", ecu: "ECU report",
+                      "ecu-data": "All identity data read", explorer: "ECU explorer map"};
+let reportShown = null;
+
+function reportTitle(report) {
+  const kind = REPORT_KINDS[report.name.replace(/_\d{8}_\d{6}\.txt$/, "")];
+  return kind ? tr(kind) : report.name;
 }
+
+function reportsProblem(text) {
+  const note = document.getElementById("reports-note");
+  note.textContent = text;
+  note.hidden = !text;
+}
+
+function closeReport() {
+  reportShown = null;
+  document.getElementById("report-view").hidden = true;
+}
+
+async function openReport(report) {
+  reportsProblem("");
+  let data;
+  try {
+    data = await api("GET", "/api/report", {name: report.name, lang: language});
+  } catch (problem) {
+    closeReport();
+    reportsProblem(problem.message);
+    return;
+  }
+  reportShown = report;
+  const text = document.getElementById("report-text"), title = document.getElementById("report-title");
+  title.textContent = `${reportTitle(report)} · ${shortTime(report.time)}`;
+  putText(text, data.text);
+  document.getElementById("report-view").hidden = false;
+  title.focus({preventScroll: true});
+  title.scrollIntoView({block: "start"});
+}
+
+async function loadReports() {
+  let reports;
+  try {
+    reports = await api("GET", "/api/reports", {lang: language});
+  } catch (problem) {
+    reportsProblem(problem.message);
+    return;
+  }
+  if (reportShown && !reports.some(report => report.name === reportShown.name)) closeReport();
+  if (reportShown) document.getElementById("report-title").textContent = `${reportTitle(reportShown)} · ${shortTime(reportShown.time)}`;
+  fill(document.getElementById("reports"), reports.length ? reports.map(report => {
+    const node = el("div", undefined, "saved-row"), about = el("div"), buttons = el("div", undefined, "car-actions");
+    const file = el("div", report.name, "dim"), open = el("button", tr("Open")), which = `${reportTitle(report)} ${shortTime(report.time)}`;
+    open.append(el("span", ` ${which}`, "sr-only"));
+    file.dir = "ltr";
+    file.style.textAlign = "start";
+    about.append(el("b", `${reportTitle(report)} · ${shortTime(report.time)}`), file);
+    open.type = "button";
+    open.addEventListener("click", () => openReport(report));
+    buttons.append(open, confirmButton(tr("Delete"), async () => {
+      await post("/api/report/delete", {name: report.name});
+      await loadReports();
+    }, which));
+    node.append(about, buttons);
+    return node;
+  }) : [el("p", tr("No reports yet. Run a report or a scan to create one."), "dim")]);
+}
+
+function printHead() {
+  if (currentPage() === "reports") return "";
+  const now = new Date(), local = new Date(now - now.getTimezoneOffset() * 60000).toISOString();
+  const vin = lastState && lastState.connected && Object.values(lastState.vehicle[tr("VIN")] || {})[0];
+  const source = lastState && lastState.copy ? document.getElementById("copy-text").textContent : lastState && lastState.demo ? tr("Demo mode: this is simulated data, not your car.") : "";
+  return [tr("Fahis"), tr(PAGES[currentPage()]), shortTime(local), vin ? `${tr("VIN")}: \u2066${vin}\u2069` : "", source].filter(Boolean).join(" · ");
+}
+
+window.addEventListener("beforeprint", () => {
+  document.getElementById("print-head").textContent = printHead();
+  document.documentElement.dataset.theme = "light";
+});
+window.addEventListener("afterprint", () => { document.documentElement.dataset.theme = savedTheme(); });
 
 const ASK_MS = 150, HIDDEN_ASK_MS = 1000, REDRAW_MS = 1000;
 const nextAsk = () => document.hidden ? HIDDEN_ASK_MS : ASK_MS;
@@ -2517,7 +3546,9 @@ async function update() {
   const asked = language;
   let state;
   try {
-    state = (await window.fahis.request("state", {lang: asked})).data;
+    const reply = await window.fahis.request("state", {lang: asked});
+    if (reply.status !== 200) throw new Error(reply.data.error);
+    state = reply.data;
   } catch (error) {
     const status = document.getElementById("status");
     status.textContent = tr("Could not reach the app. Is it still running?");
@@ -2544,18 +3575,64 @@ async function update() {
   setTimeout(update, nextAsk());
 }
 
-document.getElementById("lang-toggle").addEventListener("click", () => {
+document.getElementById("lang-toggle").addEventListener("click", async () => {
   const next = language === "ar" ? "en" : "ar";
-  saveLanguage(next);
-  setLanguage(next);
+  try {
+    await setLanguage(next);
+    saveLanguage(next);
+  } catch (problem) {}
 });
+document.getElementById("sound-toggle").addEventListener("click", () => {
+  soundOn = !soundOn;
+  try { localStorage.setItem("sound", soundOn ? "on" : "off"); } catch (error) {}
+  showSound();
+  if (soundOn) chime();
+});
+document.addEventListener("pointerdown", wakeSpeaker, {once: true});
 document.getElementById("theme-toggle").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
   showTheme(next);
   try { localStorage.setItem("theme", next); } catch (error) {}
 });
+for (const id of ["check-print", "report-print"]) document.getElementById(id).addEventListener("click", () => window.print());
+document.getElementById("reports-folder").addEventListener("click", async () => {
+  reportsProblem("");
+  try {
+    await post("/api/folder", {which: "reports"});
+  } catch (problem) {
+    reportsProblem(problem.message);
+  }
+});
+document.getElementById("adapter-find").addEventListener("click", findAdapters);
+document.getElementById("adapter-any").addEventListener("click", () => chooseAdapter(null));
+document.getElementById("adapter-wifi").addEventListener("submit", event => {
+  event.preventDefault();
+  const address = document.getElementById("adapter-wifi-address").value.trim();
+  chooseAdapter({address, name: `Wi-Fi ${address}`});
+});
+document.getElementById("recordings-kind").addEventListener("change", renderRecordings);
+document.getElementById("recordings-folder").addEventListener("click", async () => {
+  document.getElementById("recordings-note").hidden = true;
+  try {
+    await post("/api/folder", {which: "recordings"});
+  } catch (problem) {
+    recordingsProblem(problem.message);
+  }
+});
+document.getElementById("record-drives").addEventListener("change", async event => {
+  const wanted = event.target.checked;
+  try {
+    await post("/api/settings", {record_drives: wanted});
+    if (lastState) lastState.record_drives = wanted;
+  } catch (problem) {
+    event.target.checked = !wanted;
+    recordingsProblem(problem.message);
+  }
+});
 document.getElementById("scan-button").addEventListener("click", () => runAction("scan"));
-document.getElementById("copy-save").addEventListener("click", async () => {
+document.getElementById("copy-save").addEventListener("click", async event => {
+  if (event.detail > 1 || savingCopy) return;
+  savingCopy = event.target.disabled = true;
   try {
     const saved = await post("/api/copy/save", {lang: language});
     showCopyNote(tr("Saved {file} in {folder}", {file: saved.file, folder: saved.folder}));
@@ -2563,6 +3640,7 @@ document.getElementById("copy-save").addEventListener("click", async () => {
   } catch (error) {
     showCopyNote(error.message);
   }
+  savingCopy = false;
 });
 document.getElementById("copy-close").addEventListener("click", async () => {
   try {
@@ -2579,7 +3657,8 @@ document.getElementById("ecu-copy").addEventListener("click", async () => {
     ecuNote(problem.message);
   }
 });
-document.getElementById("ecu-save").addEventListener("click", async () => {
+document.getElementById("ecu-save").addEventListener("click", async event => {
+  if (event.detail > 1) return;
   try {
     const saved = await post("/api/ecu/save", {lang: language});
     ecuNote(tr("Saved report: {path}", {path: saved.file}));
@@ -2602,7 +3681,8 @@ document.getElementById("explore-copy").addEventListener("click", async () => {
   note.hidden = false;
 });
 document.getElementById("ecu-scan").addEventListener("click", () => runAction("scan"));
-document.getElementById("check-save").addEventListener("click", async () => {
+document.getElementById("check-save").addEventListener("click", async event => {
+  if (event.detail > 1) return;
   const note = document.getElementById("check-note");
   try {
     const saved = await post("/api/check/save", {lang: language});
@@ -2623,13 +3703,14 @@ document.getElementById("connect-button").addEventListener("click", () => change
 document.getElementById("value-search").addEventListener("input", redraw);
 document.querySelectorAll("[data-icon]").forEach(node => node.replaceWith(icon(node.dataset.icon)));
 document.getElementById("recording-button").addEventListener("click", toggleRecording);
-document.getElementById("graph-add").addEventListener("change", event => {
-  if (event.target.value) setGraphs([...chosenGraphs, event.target.value]);
-  event.target.blur();
+document.getElementById("graph-add").addEventListener("change", drawGraphs);
+document.getElementById("graph-add-button").addEventListener("click", () => {
+  const pid = document.getElementById("graph-add").value;
+  changeGraphs(pids => [...pids, pid]);
 });
 document.getElementById("lookup-form").addEventListener("submit", event => {
   event.preventDefault();
-  runLookup(document.getElementById("lookup-code").value);
+  lookUp(document.getElementById("lookup-code").value);
 });
 document.getElementById("catalog-search").addEventListener("input", renderCatalog);
 document.getElementById("catalog-make").addEventListener("change", renderCatalog);
@@ -2640,13 +3721,25 @@ window.addEventListener("hashchange", () => {
   showPage();
 });
 
+const UNTRANSLATED_MS = 3000;
+
 async function start() {
+  const page = document.documentElement, header = document.querySelector("header");
   showTheme(savedTheme());
-  document.querySelector("header").prepend(document.querySelector("nav .brand").cloneNode(true));
+  header.prepend(document.querySelector("nav .brand").cloneNode(true));
+  new ResizeObserver(() => {
+    page.style.scrollPaddingTop = getComputedStyle(header).position === "sticky" ? `${header.offsetHeight + 10}px` : "";
+  }).observe(header);
+  if (savedLanguage() === "ar") {
+    page.dir = "rtl";
+    page.classList.add("starting");
+    setTimeout(() => page.classList.remove("starting"), UNTRANSLATED_MS);
+  }
   try {
     const data = await setLanguage(savedLanguage() || "en");
     if (!savedLanguage() && data.default !== "en") await setLanguage(data.default);
   } catch (error) {}
+  page.classList.remove("starting");
   showPage();
   loadCatalog();
   update();

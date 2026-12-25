@@ -1,7 +1,7 @@
 [package]
 name = "fahis"
 version = "1.0.0"
-description = "See what your car is reporting on Windows with a Bluetooth LE ELM327 adapter."
+description = "See what your car is reporting on Windows with an ELM327 adapter, over Bluetooth LE or Wi-Fi."
 authors = ["alequab"]
 license-file = "../LICENSE"
 edition = "2021"

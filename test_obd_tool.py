@@ -1,6 +1,7 @@
 """Offline tests using replies recorded from the car, so no adapter is needed."""
 import asyncio
 import contextlib
+import hashlib
 import html
 import io
 import json
@@ -15,21 +16,29 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+TEST_DATA = tempfile.TemporaryDirectory()
+os.environ["FAHIS_DATA_DIR"] = TEST_DATA.name
+
 import bridge
+import car_address
 import car_analysis
 import car_copy
 import car_explorer
 import car_modules
+import car_recordings
+import car_selftests
 import car_systems
 import demo
 import dtc_codes
 import garage
 import i18n
 import obd_tool
+import settings
 from obd_tool import ELM, LIVE_PIDS, OBDError, decode_dtcs, decode_monitors, describe_dtc, parse_can
 
 
 ROOT = Path(__file__).parent
+demo.REPLY_SECONDS = car_copy.REPLAY_DELAY_SECONDS = 0
 
 
 class Sequence(list):
@@ -45,6 +54,16 @@ class FakeTransport:
         self.sent.append(command)
         reply = self.replies.get(command, ["NO DATA"])
         return reply.pop(0) if isinstance(reply, Sequence) else reply
+
+
+def alert_texts(*about, **more):
+    return [text for _, text in obd_tool.car_warnings(*about, **more)]
+
+
+def car_reply(data):
+    reply = obd_tool.Reply(data)
+    reply.complete = True
+    return reply
 
 
 def car_replies(**overrides):
@@ -111,6 +130,15 @@ class ElmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(elm.version, "ELM327 v2.1")
         self.assertIn("500 kbps", elm.protocol)
 
+    async def test_a_car_on_another_protocol_is_told_so(self):
+        """These replies aren't CAN frames Fahis knows, so nothing in them can be read. The car isn't silent though."""
+        for number, reply, name in (("A3", ["48 6B 10 41 00 BE 3E B8 11 FA"], "ISO 9141-2"), ("A5", ["86 F1 10 41 00 BE 3E B8 11 9C"], "KWP"),
+                                    ("AA", ["18 FE F1 00 FF"], "J1939")):
+            with self.assertRaisesRegex(OBDError, name):
+                await ELM(FakeTransport(car_replies(ATDPN=[number], **{"0100": reply}))).setup()
+        with self.assertRaisesRegex(OBDError, "did not answer"):
+            await ELM(FakeTransport(car_replies(ATDPN=["A0"], **{"0100": ["NO DATA"]}))).setup()
+
     async def test_setup_refuses_other_protocols(self):
         with self.assertRaises(OBDError):
             await ELM(FakeTransport(car_replies(ATDPN=["A3"]))).setup()
@@ -176,11 +204,11 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
     async def test_undecoded_pid_shown_raw(self):
         with mock.patch.object(car_modules, "decode_standard", return_value=[]):
             snapshot = await self.snapshot(**{
-                "0100": ["7E8 06 41 00 40 00 00 00"],
-                "0102": ["7E8 04 41 02 12 34"],
+                "0100": ["7E8 06 41 00 00 00 00 08"],
+                "011D": ["7E8 04 41 1D 12 34"],
             })
-        self.assertEqual(snapshot["raw"], {0x02: "12 34"})
-        self.assertIn("02  12 34", obd_tool.format_report(snapshot))
+        self.assertEqual(snapshot["raw"], {0x1D: "12 34"})
+        self.assertIn("1D  12 34", obd_tool.format_report(snapshot))
 
     async def test_freeze_frame_read_when_code_stored(self):
         snapshot = await self.snapshot(**{
@@ -337,8 +365,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
     def test_page_asks_often_but_redraws_only_on_news(self):
         page = bridge.PAGE.read_text(encoding="utf-8")
         self.assertIn("ASK_MS = 150", page)
-        self.assertIn("newReading && v.value !== null", page)
-        self.assertIn("newReading && !v.note", page)
+        self.assertEqual(page.count("newReading && v.value !== null && !v.note"), 2, "the tiles and the graphs")
 
     async def test_a_silent_adapter_ends_the_connection_quickly(self):
         transport = FakeTransport({"0902": None, "010C": ["7E8 04 41 0C 1A F8"]})
@@ -418,7 +445,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(groups[0]["name"], "Oxygen sensor B1S2")
         self.assertEqual(groups[0]["tests"][0]["state"], "fail")
         self.assertEqual(groups[0]["tests"][0]["value"], "1.2 V")
-        self.assertEqual(groups[0]["tests"][0]["limits"], "0.1 - 1")
+        self.assertEqual(groups[0]["tests"][0]["limits"], "0.1 … 1")
 
     async def test_a_car_offering_no_records_or_tests_is_fine(self):
         elm = ELM(FakeTransport({}))
@@ -578,7 +605,7 @@ class EverythingTests(unittest.IsolatedAsyncioTestCase):
 
 class DataFolderTests(unittest.TestCase):
     def test_saved_files_go_to_the_chosen_folder_when_installed(self):
-        code = ("import garage, i18n, car_modules, obd_tool; print(garage.CARS_DIR); print(i18n.SETTINGS_FILE); "
+        code = ("import garage, settings, car_modules, obd_tool; print(garage.CARS_DIR); print(settings.FILE); "
                 "print(car_modules.DOWNLOAD_DIR); print(obd_tool.LOG_DIR); print(obd_tool.REPORT_DIR)")
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=True,
@@ -587,18 +614,26 @@ class DataFolderTests(unittest.TestCase):
                 self.assertTrue(Path(line).is_relative_to(folder), line)
 
     def test_running_from_source_keeps_saving_beside_the_code(self):
-        if "FAHIS_DATA_DIR" not in os.environ:
-            self.assertEqual(garage.CARS_DIR.parent, ROOT)
+        without = {name: value for name, value in os.environ.items() if name != "FAHIS_DATA_DIR"}
+        result = subprocess.run([sys.executable, "-c", "import garage; print(garage.CARS_DIR.parent)"], cwd=ROOT, capture_output=True, text=True,
+                                check=True, env=without)
+        self.assertEqual(Path(result.stdout.strip()), ROOT)
+
+    def test_these_tests_never_touch_the_real_data(self):
+        for folder in (garage.CARS_DIR, obd_tool.LOG_DIR, obd_tool.REPORT_DIR, settings.FILE, car_copy.COPY_DIR):
+            self.assertTrue(folder.is_relative_to(TEST_DATA.name), folder)
 
 
 class FaultDataTests(unittest.TestCase):
     def setUp(self):
+        dtc_codes.set_car_make(None)
         self.addCleanup(dtc_codes.set_car_make, None)
 
     def test_make_comes_from_the_vin(self):
         self.assertEqual(dtc_codes.make_from_vin("KNA00000000000000"), "Kia")
         self.assertEqual(dtc_codes.make_from_vin("JTH00000000000000"), "Lexus")
         self.assertEqual(dtc_codes.make_from_vin("JTD00000000000000"), "Toyota")
+        self.assertEqual([dtc_codes.make_from_vin(f"{code}00000000000000") for code in ("KMH", "SAL", "LSJ", "wp0")], ["Hyundai", "Land Rover", "MG", "Porsche"])
         self.assertIsNone(dtc_codes.make_from_vin("DEMO0000000000000"))
         self.assertIsNone(dtc_codes.make_from_vin(None))
 
@@ -689,7 +724,8 @@ class AddressedTransport(FakeTransport):
             return ["OK"]
         if command.startswith("AT"):
             return ["OK"]
-        return self.replies.get(f"{self.hdr}:{command}", ["NO DATA"])
+        reply = self.replies.get(f"{self.hdr}:{command}", ["NO DATA"])
+        return reply.pop(0) if isinstance(reply, Sequence) else reply
 
 
 def profile_command(service, argument, hdr):
@@ -1027,15 +1063,32 @@ class SavedCarsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(garage.summaries(), [])
 
 
+def translated_texts(page):
+    """Every text the page passes to tr(), with each branch when it chooses between several."""
+    found = set()
+    for call in re.finditer(r"\btr\(", page):
+        depth, at = 0, call.end()
+        while depth >= 0 and not (depth == 0 and page[at] == ","):
+            text = re.compile(r'"((?:[^"\\]|\\.)*)"').match(page, at)
+            if text:
+                compared = re.search(r"[!=]==\s*$", page[call.end():at]) or re.match(r"\s*[!=]==", page[text.end():])
+                found |= set() if compared else {text[1].replace("\\\\", "\\")}
+                at = text.end()
+                continue
+            depth += {"(": 1, ")": -1}.get(page[at], 0)
+            at += 1
+    return found
+
+
 class LocalizationTests(unittest.TestCase):
     def tearDown(self):
         i18n.set_language("en")
 
     def test_every_translatable_string_has_arabic(self):
         missing = set()
-        for name in ("obd_tool.py", "car_modules.py", "car_analysis.py", "car_explorer.py"):
+        for name in ("obd_tool.py", "car_modules.py", "car_analysis.py", "car_explorer.py", "car_recordings.py", "car_selftests.py"):
             source = (ROOT / name).read_text(encoding="utf-8")
-            found = re.findall(r'\b(?:t|OBDError)\(\s*"((?:[^"\\]|\\.)+)"', source)
+            found = re.findall(r'\b(?:t|OBDError|ValueError|event)\(\s*"((?:[^"\\]|\\.)+)"', source)
             found += re.findall(r"\bt\(\s*'([^']+)'", source)
             found = [text.encode().decode("unicode_escape").encode("latin-1").decode() for text in found]
             missing |= {text for text in found if text not in i18n.ARABIC}
@@ -1052,14 +1105,20 @@ class LocalizationTests(unittest.TestCase):
 
     def test_every_page_string_has_arabic(self):
         page = bridge.PAGE.read_text(encoding="utf-8")
-        found = {html.unescape(text) for text in re.findall(r'data-i18n(?:-placeholder)?="([^"]+)"', page)}
+        found = {html.unescape(text) for text in re.findall(r'data-i18n(?:-placeholder|-label)?="([^"]+)"', page)}
         found |= {text for text in re.findall(r'\b(?:title|what|needs): "([^"]+)"', page)}
-        found |= set(re.findall(r'\b(?:overview|live|faults|commands|cars|saved|lookup|reports|queued|running|done|failed|high|medium|low|mil|emissions_relevant|drive_cycle_required|limp_mode_possible): "([^"]+)"', page))
-        found |= {text.replace("\\\\", "\\") for text in re.findall(r'\btr\("((?:[^"\\]|\\.)+)"', page)}
-        for pair in re.findall(r'\btr\(\w+(?:\.\w+)? \? "([^"]+)" : "([^"]+)"\)', page):
+        found |= set(re.findall(r'\b(?:overview|live|faults|commands|cars|saved|lookup|reports|queued|running|done|failed|stopped|high|medium|low|mil|emissions_relevant|drive_cycle_required|limp_mode_possible): "([^"]+)"', page))
+        found |= translated_texts(page)
+        for pair in re.findall(r'dataset\.i18n = [^;"]*\? "([^"]+)" : "([^"]+)"', page):
             found |= set(pair)
+        found |= set(re.findall(r'\btool\("[\w-]+", "([^"]+)"', page))
         self.assertGreater(len(found), 20)
         self.assertEqual({text for text in found if text not in i18n.ARABIC}, set())
+
+    def test_every_connection_message_has_arabic(self):
+        for message in (obd_tool.CAR_SILENT, obd_tool.ADAPTER_SILENT, obd_tool.ADAPTER_RESTARTED, obd_tool.BUS_PROBLEM, obd_tool.OTHER_PROTOCOL,
+                        obd_tool.ADAPTER_NOT_FOUND, obd_tool.BLUETOOTH_OFF, obd_tool.READING_CAR, obd_tool.READING_COPY):
+            self.assertIn(message, i18n.ARABIC)
 
     def test_every_live_name_monitor_and_value_has_arabic(self):
         names = [v[0] for v in LIVE_PIDS.values()] + [v[1] for v in LIVE_PIDS.values() if v[1] and v[1] != "%"]
@@ -1090,12 +1149,21 @@ class LocalizationTests(unittest.TestCase):
         self.assertEqual(set(dtc_codes.DTC_DESCRIPTIONS), set(dtc_codes.DTC_DESCRIPTIONS_AR))
 
     def test_language_choice_is_saved(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(i18n, "SETTINGS_FILE", Path(folder) / "s.json"):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(settings, "FILE", Path(folder) / "new" / "s.json"):
             self.assertEqual(i18n.saved_language(), "en")
             i18n.save_language("ar")
             self.assertEqual(i18n.saved_language(), "ar")
-            i18n.SETTINGS_FILE.write_text("not json", encoding="utf-8")
-            self.assertEqual(i18n.saved_language(), "en")
+            for damaged in ("not json", "[1, 2]", '"text"'):
+                settings.FILE.write_text(damaged, encoding="utf-8")
+                self.assertEqual(i18n.saved_language(), "en")
+
+    def test_changing_one_setting_keeps_the_others(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(settings, "FILE", Path(folder) / "s.json"):
+            settings.save(record_drives=True)
+            i18n.save_language("ar")
+            self.assertEqual(settings.load(), {"record_drives": True, "language": "ar"})
+            settings.save(record_drives=None)
+            self.assertEqual(settings.load(), {"language": "ar"})
 
     def test_language_argument_forms(self):
         self.assertEqual(obd_tool.language_from_arguments(["--lang", "ar", "cars"]), "ar")
@@ -1245,6 +1313,36 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await bridge.answer(self.app(), line))["status"], 400)
         reply = await bridge.answer(self.app(), '{"id": 1, "kind": "shell"}')
         self.assertEqual(reply["status"], 404)
+
+    async def test_an_answer_that_holds_something_odd_still_arrives(self):
+        async def soon():
+            await asyncio.sleep(0.1)
+
+        app = self.app()
+        app.activity.event("Recording stopped, because its file couldn't be written: {error}", "bad", error=OSError(28, "No space left on device"))
+        app.before_closing = soon
+        for odd in (app, SimpleNamespace(api=mock.AsyncMock(return_value=(200, {"odd": OSError(28, "full")})), run=soon, before_closing=soon)):
+            replies = io.BytesIO()
+            line = json.dumps({"id": 7, "kind": "api", "payload": {"method": "GET", "path": "/api/activity", "query": {"after": 0}}}).encode() + b"\n"
+            await asyncio.wait_for(bridge.serve(odd, io.BytesIO(line), replies), 20)
+            self.assertEqual(json.loads(replies.getvalue())["status"], 200)
+
+    async def test_a_closing_window_waits_for_what_must_finish(self):
+        order = []
+
+        class App:
+            async def run(self):
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    order.append("stopped")
+
+            async def before_closing(self):
+                await asyncio.sleep(0.05)
+                order.append("waited")
+
+        await bridge.serve(App(), iter(()), io.BytesIO())
+        self.assertEqual(order, ["waited", "stopped"])
 
     async def test_serve_answers_and_stops_when_pipe_closes(self):
         replies = io.BytesIO()
@@ -1416,6 +1514,22 @@ class WebJobTests(unittest.IsolatedAsyncioTestCase):
         code, _ = await self.app.api("GET", "/api/car", {"key": "../settings"}, {})
         self.assertEqual(code, 404)
 
+    async def test_reports_can_be_deleted_by_name_only(self):
+        self.app.args.demo = False
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(obd_tool, "REPORT_DIR", Path(folder)):
+            report, other = Path(folder) / "check_20260101_100000.txt", Path(folder) / "notes.csv"
+            for file in (report, other):
+                file.write_text("text", encoding="utf-8")
+            for name in ("notes.csv", "../check_20260101_100000.txt", "", None):
+                self.assertEqual((await self.app.api("POST", "/api/report/delete", {}, {"name": name}))[0], 404, name)
+            self.assertEqual((await self.app.api("GET", "/api/report/delete", {"name": report.name}, {}))[0], 404)
+            self.assertTrue(report.exists())
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "in use")):
+                self.assertEqual((await self.app.api("POST", "/api/report/delete", {}, {"name": report.name}))[0], 409)
+            self.assertEqual((await self.app.api("POST", "/api/report/delete", {}, {"name": report.name}))[0], 200)
+            self.assertEqual([file.name for file in Path(folder).iterdir()], ["notes.csv"])
+        self.app.args.demo = True
+
     async def test_demo_hides_and_saves_no_reports(self):
         self.assertEqual(await self.app.api("GET", "/api/reports", {}, {}), (200, []))
         with mock.patch.object(obd_tool, "REPORT_DIR", ROOT / "does-not-exist"):
@@ -1462,6 +1576,26 @@ class FaultDetailTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Catalyst", dtc_codes.generic_codes()["P0420"])
         self.assertIsNone(dtc_codes.dtc_details("P1234"))
 
+    def test_common_codes_have_arabic_causes_and_symptoms(self):
+        arabic = lambda text: bool(re.search("[\u0600-\u06ff]", text))
+        texts = lambda details: [cause["text"] for cause in details["causes"]] + details["symptoms"]
+        for code in dtc_codes.DTC_DESCRIPTIONS:
+            self.assertTrue(all(arabic(text) for text in texts(dtc_codes.dtc_details(code, "ar"))), code)
+        translated = 0
+        for code, details in dtc_codes.all_details().items():
+            shown = texts(dtc_codes.dtc_details(code, "ar"))
+            self.assertEqual(len({arabic(text) for text in shown}), 1 if shown else 0, f"{code} mixes two languages")
+            translated += bool(shown) and arabic(shown[0])
+        self.assertGreater(translated, 1500, "the README says about 1,500")
+        self.assertFalse(any(arabic(text) for text in texts(dtc_codes.dtc_details("P0420"))))
+        self.assertEqual([cause["likelihood"] for cause in dtc_codes.dtc_details("P0420", "ar")["causes"]], [cause["likelihood"] for cause in dtc_codes.dtc_details("P0420")["causes"]])
+
+    def test_translated_details_keep_codes_and_numbers(self):
+        for english, arabic in dtc_codes._details_arabic().items():
+            for part in re.findall(r"[PCBU]\d{4}|\d+(?:\.\d+)?", english):
+                self.assertIn(part, arabic, english)
+            self.assertNotRegex(arabic, r"[,;?]|\u0640", english)
+
     async def test_lookup_api(self):
         code, data = await self.app.api("GET", "/api/dtc", {"code": " p0420 ", "lang": "ar"}, {})
         self.assertEqual((code, data["code"], data["found"]), (200, "P0420", True))
@@ -1469,6 +1603,49 @@ class FaultDetailTests(unittest.IsolatedAsyncioTestCase):
         code, data = await self.app.api("GET", "/api/dtc", {"code": "U1112"}, {})
         self.assertEqual((code, data["found"]), (200, False))
         self.assertIn("manufacturer", data["title"])
+
+    def test_codes_are_found_by_everyday_words(self):
+        first = lambda text: dtc_codes.search_codes(text)[:1]
+        self.assertEqual(first("oxygen sensor bank 1 sensor 1"), ["P0130"])
+        self.assertIn("P2195", dtc_codes.search_codes("oxygen sensor"), "the full list says O2 Sensor")
+        self.assertEqual(first("Cylinder 3 MISFIRE"), ["P0303"])
+        self.assertIn("P0620", dtc_codes.search_codes("alternator"), "the full list says Generator")
+        self.assertIn("P2002", dtc_codes.search_codes("dpf"))
+        self.assertTrue(all(code.startswith("P044") for code in dtc_codes.search_codes("p044")))
+        self.assertEqual(dtc_codes.search_codes("0420"), ["P0420", "B0420", "C0420", "U0420"])
+        absolute = {code for code, title in dtc_codes.generic_codes().items() if "Absolute" in title and "ABS" not in title}
+        self.assertTrue(absolute)
+        self.assertFalse(absolute & set(dtc_codes.search_codes("abs")), "a short word must match a whole word")
+        for nothing in ("", "  ", "?!", "zzzz"):
+            self.assertEqual(dtc_codes.search_codes(nothing), [])
+
+    def test_arabic_words_match_however_they_are_typed(self):
+        expected = dtc_codes.search_codes("حساس الأكسجين")
+        self.assertIn("P0130", expected)
+        for typed in ("حساس الاكسجين", "حَسّاس الأُكسجين", "الاكسجين حساس"):
+            self.assertEqual(dtc_codes.search_codes(typed), expected, typed)
+        self.assertEqual(dtc_codes.search_codes("الأسطوانة ٣")[:2], dtc_codes.search_codes("الاسطوانه 3")[:2])
+
+    def test_a_connected_cars_own_codes_are_searched_too(self):
+        make, codes = next((make, codes) for make, codes in dtc_codes.oem_codes().items() if len(codes) > 50)
+        code, meaning = next((code, meaning) for code, meaning in codes.items() if code not in dtc_codes.generic_codes() and len(meaning.split()) >= 2)
+        self.assertNotIn(code, dtc_codes.search_codes(meaning))
+        dtc_codes.set_car_make(make)
+        self.assertIn(code, dtc_codes.search_codes(meaning))
+
+    def test_a_short_word_only_matches_whole_words(self):
+        found = dtc_codes.search_codes("air")
+        self.assertTrue(found)
+        self.assertTrue(any("airbag" in text for text in dtc_codes.search_texts().values()))
+        self.assertTrue(all(re.search(r"\bair\b", dtc_codes.search_texts()[code]) for code in found), "not airbag")
+
+    async def test_search_reaches_the_page(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=1, interval=0))
+        status, found = await app.api("GET", "/api/dtc/search", {"text": "sensor", "lang": "en"}, {})
+        self.assertEqual((status, len(found["codes"])), (200, obd_tool.CODES_SHOWN))
+        self.assertGreater(found["total"], 3000)
+        _, found = await app.api("GET", "/api/dtc/search", {"text": "P0171", "lang": "ar"}, {})
+        self.assertEqual(found["codes"], [{"code": "P0171", "title": dtc_codes.DTC_DESCRIPTIONS_AR["P0171"], "system": "fuel_air"}])
 
     async def test_lookup_refuses_bad_input(self):
         for bad in ("", "P04", "X0420", "P04200", "../x", "P9420"):
@@ -1499,7 +1676,7 @@ class LongSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.app.snapshot["monitors"]["7E8"]["mil"])
         self.assertEqual(self.app.snapshot["codes"]["Stored"]["7E8"], ["P0171"])
         self.assertEqual(self.app.snapshot["freeze"]["code"], "P0171")
-        self.assertIn("check engine", obd_tool.car_alerts(self.app.snapshot, {}, "en")[0])
+        self.assertIn("check engine", alert_texts(self.app.snapshot, {}, "en")[0])
 
     async def test_silent_module_keeps_its_last_answer(self):
         self.app.snapshot["codes"]["Stored"]["7E9"] = ["P0741"]
@@ -1517,10 +1694,10 @@ class LongSessionTests(unittest.IsolatedAsyncioTestCase):
         values = {0x42: 12.0, 0x0C: 900.0}
         self.app.reader = SimpleNamespace(values=values, voltage="12V")
         self.app.track_charging()
-        self.assertEqual(obd_tool.car_alerts({"monitors": {}}, values, "en", charging_lasting=False), [])
+        self.assertEqual(alert_texts({"monitors": {}}, values, "en", charging_lasting=False), [])
         self.app.charging_since = obd_tool.time.monotonic() - 61
         self.assertLess(self.app.charging_since + obd_tool.CHARGING_ALERT_SECONDS, obd_tool.time.monotonic())
-        self.assertIn("alternator", obd_tool.car_alerts({"monitors": {}}, values, "en", charging_lasting=True)[0])
+        self.assertIn("alternator", alert_texts({"monitors": {}}, values, "en", charging_lasting=True)[0])
         self.app.reader.values = {0x42: 14.1, 0x0C: 900.0}
         self.app.track_charging()
         self.assertIsNone(self.app.charging_since)
@@ -1569,7 +1746,17 @@ class AlertTests(unittest.TestCase):
 
     def alerts(self, snapshot=None, **values):
         pids = {"coolant": 0x05, "volts": 0x42, "rpm": 0x0C}
-        return obd_tool.car_alerts(snapshot or self.QUIET, {pids[k]: v for k, v in values.items()}, "en")
+        return alert_texts(snapshot or self.QUIET, {pids[k]: v for k, v in values.items()}, "en")
+
+    def test_each_warning_has_a_steady_kind(self):
+        """The page sounds once for each new kind, so a kind mustn't change with the number in its text."""
+        snapshot = {"monitors": {"7E8": {"mil": True}}}
+        kinds = lambda **values: [kind for kind, _ in obd_tool.car_warnings(snapshot, {{"coolant": 0x05, "volts": 0x42, "rpm": 0x0C}[key]: value for key, value in values.items()})]
+        self.assertEqual(kinds(coolant=112), ["light", "hot"])
+        self.assertEqual(kinds(coolant=118), ["light", "hot"])
+        self.assertEqual(kinds(volts=12.0, rpm=900), ["light", "charging"])
+        self.assertEqual(kinds(volts=16.0, rpm=900), ["light", "charging"])
+        self.assertEqual(kinds(volts=11.5, rpm=0), ["light", "battery"])
 
     def test_normal_readings_are_quiet(self):
         self.assertEqual(self.alerts(coolant=90, volts=14.1, rpm=850), [])
@@ -1587,7 +1774,7 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.alerts(coolant="255+", volts=None, rpm=None), [])
 
     def test_arabic(self):
-        self.assertIn("الدينامو", obd_tool.car_alerts(self.QUIET, {0x42: 12.5, 0x0C: 800}, "ar")[0])
+        self.assertIn("الدينامو", alert_texts(self.QUIET, {0x42: 12.5, 0x0C: 800}, "ar")[0])
 
 
 class RecordingTests(unittest.IsolatedAsyncioTestCase):
@@ -1648,6 +1835,337 @@ class RecordingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((code, data["on"]), (200, False))
 
 
+class SavedRecordingTests(unittest.IsolatedAsyncioTestCase):
+    """Opening recordings again, and recording drives without being asked."""
+
+    VIN = "KNAAA000AHT000000"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.logs = Path(folder.name) / "logs"
+        self.logs.mkdir()
+        for target, name, value in ((obd_tool, "LOG_DIR", self.logs), (settings, "FILE", Path(folder.name) / "settings.json"),
+                                    (garage, "CARS_DIR", Path(folder.name) / "cars")):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        awake = mock.patch.object(obd_tool, "keep_awake")
+        self.keep_awake = awake.start()
+        self.addCleanup(awake.stop)
+
+    def write(self, name, *lines):
+        (self.logs / name).write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+        return self.logs / name
+
+    def app(self, demo_mode=False, copy=False, rpm=900.0):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=demo_mode, samples=1, interval=0, address=None))
+        app.elm = ELM(demo.DemoTransport())
+        app.elm.demo = demo_mode or copy
+        app.elm.vehicle = {"VIN": {"7E8": self.VIN}}
+        app.reader = obd_tool.LiveReader(app.elm, [0x0C, 0x0D], {0x0C: rpm, 0x0D: 0}, "14.0V")
+        return app
+
+    def test_readings_blanks_text_and_unknown_columns_are_read_back(self):
+        path = self.write("drive_20260102_100000.csv", 'time,Engine RPM (rpm),Fuel system,O2 sensors fitted,Mystery',
+                          '2026-01-02T10:00:00.000,800.5,Closed loop,"B1S1, B1S2",7', "2026-01-02T10:00:01.500,,,,", "2026-01-02T10:00:04.000,900.0,,,8",
+                          "2026-01-02T10:00:05.000,95")
+        found = obd_tool.page_recording(path, "en")
+        self.assertEqual((found["started"], found["seconds"], found["times"]), ("2026-01-02T10:00:00", 4.0, [0.0, 1.5, 4.0]), "the cut-off last line is left out")
+        columns = {column["name"]: column for column in found["columns"]}
+        self.assertEqual((columns["Engine RPM"]["pid"], columns["Engine RPM"]["rows"], columns["Engine RPM"]["values"]), ("0C", [0, 2], [800.5, 900.0]))
+        self.assertEqual(columns["Fuel system"]["values"], ["Closed loop"])
+        self.assertEqual(columns["O2 sensors fitted"]["values"], ["B1S1, B1S2"])
+        self.assertEqual((columns["Mystery"]["pid"], columns["Mystery"]["values"]), (None, [7.0, 8.0]))
+        json.dumps(found, allow_nan=False)
+
+    def test_arabic_and_older_titles_are_understood_in_either_language(self):
+        titles = [obd_tool.column_title(pid, "ar") for pid in (0x0C, 0x05)] + ["Speed (km/h)", "Intake air temp (C)", "Fuel type ()"]
+        path = self.write("drive_20260102_100000.csv", ",".join(["الوقت", *titles]), "2026-01-02T10:00:00,800,90,0,31,Gasoline")
+        columns = obd_tool.page_recording(path, "en")["columns"]
+        self.assertEqual([column["pid"] for column in columns], ["0C", "05", "0D", "0F", "51"])
+        self.assertEqual([column["name"] for column in columns][:2], ["Engine RPM", "Coolant temp"])
+        self.assertEqual([column["unit"] for column in columns][:2], ["rpm", "°C"])
+        self.assertTrue(all(column["rows"] is None for column in columns), "a column with every row filled needs no row numbers")
+        self.assertEqual(obd_tool.page_recording(path, "ar")["columns"][4]["values"], [i18n.ARABIC["Gasoline"]])
+
+    def test_a_clock_change_does_not_send_time_backwards(self):
+        path = self.write("drive_20260102_100000.csv", "time,Speed (km/h)", "2026-01-02T10:00:00,1", "2026-01-02T10:00:01,2", "2026-01-02T09:00:02,3", "2026-01-02T09:00:04,4")
+        self.assertEqual(obd_tool.page_recording(path, "en")["times"], [0.0, 1.0, 1.0, 3.0])
+
+    def test_a_recorded_drive_gets_the_same_figures_as_a_live_one(self):
+        rows = [f"2026-01-02T10:{second // 60:02d}:{second % 60:02d},2000,36,90" for second in range(101)]
+        found = obd_tool.page_recording(self.write("drive_20260102_100000.csv", "time,Engine RPM (rpm),Speed (km/h),Coolant temp (°C)", *rows), "en")
+        figures = {item["label"]: item["text"] for item in found["drive"]}
+        self.assertEqual(figures["Distance (estimate)"], "1.0 km")
+        self.assertEqual(figures["Top speed"], "36 km/h")
+        self.assertEqual([(item["title"], item["state"]) for item in found["findings"]], [("Engine temperature", "good")], "nothing is said about what it can't judge")
+
+    def test_files_with_nothing_to_show_say_so(self):
+        for lines in (["time"] + ["2026-01-02T10:00:00"] * 3, ["time,Speed (km/h)"], []):
+            with self.assertRaisesRegex(ValueError, "no readings"):
+                obd_tool.page_recording(self.write("drive_20260102_100000.csv", *lines), "en")
+        with mock.patch.object(car_recordings, "MAX_BYTES", 10), self.assertRaisesRegex(ValueError, "too large"):
+            obd_tool.page_recording(self.write("drive_20260102_100000.csv", "time,Speed (km/h)", "2026-01-02T10:00:00,5"), "en")
+
+    async def test_the_list_describes_each_file_newest_first(self):
+        self.write("drive_20260102_100000.csv", "time,Speed (km/h)", "2026-01-02T10:00:00.250,1", *["2026-01-02T10:00:30,2"] * 900, "2026-01-02T10:01:30.250,3")
+        self.write("moment_20260103_080000.csv", "time,Speed (km/h)", "2026-01-03T07:59:30,1", "2026-01-03T08:00:30,1")
+        self.write("drive_20260104_080000.csv", "time")
+        for other in ("notes.csv", "drive_2026.csv", "drive_20260102_100000.txt"):
+            self.write(other, "time,Speed (km/h)", "2026-01-02T10:00:00,1")
+        status, listed = await self.app().api("GET", "/api/recordings", {"lang": "en"}, {})
+        self.assertEqual([(item["name"], item["kind"], item["seconds"]) for item in listed],
+                         [("drive_20260104_080000.csv", "drive", 0), ("moment_20260103_080000.csv", "moment", 60.0), ("drive_20260102_100000.csv", "drive", 90.0)])
+        self.assertEqual(listed[2]["started"], "2026-01-02T10:00:00")
+
+    async def test_a_recording_is_tied_to_its_car_without_writing_the_vin(self):
+        garage.save_car(self.VIN, {"vehicle": {"VIN": {"7E8": self.VIN}}, "last_seen": "2026-01-02"})
+        app = self.app()
+        self.assertIsNone(app.start_recording("en"))
+        app.record_row()
+        _, listed = await app.api("GET", "/api/recordings", {}, {})
+        self.assertEqual((listed[0]["car"], listed[0]["running"]), (self.VIN, True))
+        app.stop_recording()
+        for file in self.logs.iterdir():
+            self.assertNotIn(self.VIN, file.read_text(encoding="utf-8-sig"), file.name)
+        garage.delete_car(self.VIN)
+        _, listed = await self.app().api("GET", "/api/recordings", {}, {})
+        self.assertIsNone(listed[0]["car"], "a deleted car is simply not named")
+
+    async def test_demo_and_real_recordings_never_mix(self):
+        for demo_mode in (True, False):
+            app = self.app(demo_mode)
+            app.start_recording("en")
+            app.record_row()
+            app.stop_recording()
+        shown = {}
+        for demo_mode in (True, False):
+            _, listed = await self.app(demo_mode).api("GET", "/api/recordings", {}, {})
+            shown[demo_mode] = {item["name"] for item in listed}
+            self.assertEqual(len(shown[demo_mode]), 1)
+        self.assertFalse(shown[True] & shown[False])
+        for demo_mode in (True, False):
+            other = next(iter(shown[not demo_mode]))
+            self.assertEqual((await self.app(demo_mode).api("GET", "/api/recording", {"name": other}, {}))[0], 404)
+            self.assertEqual((await self.app(demo_mode).api("POST", "/api/recording/delete", {}, {"name": other}))[0], 404)
+
+    async def test_opening_and_deleting_through_the_page(self):
+        path = self.write("drive_20260102_100000.csv", "time,Speed (km/h)", "2026-01-02T10:00:00,5")
+        app = self.app()
+        status, found = await app.api("GET", "/api/recording", {"name": path.name, "lang": "ar"}, {})
+        self.assertEqual((status, found["columns"][0]["name"], found["reason"], found["car"]), (200, "السرعة", [], None))
+        for name in ("../settings.json", "..\\cars\\x.csv", "drive_20260102_100001.csv", "", None):
+            self.assertEqual((await app.api("GET", "/api/recording", {"name": name}, {}))[0], 404, name)
+            self.assertEqual((await app.api("POST", "/api/recording/delete", {}, {"name": name}))[0], 404, name)
+        self.write("drive_20260102_100002.csv", "time")
+        status, reply = await app.api("GET", "/api/recording", {"name": "drive_20260102_100002.csv", "lang": "ar"}, {})
+        self.assertEqual((status, reply["error"]), (409, i18n.ARABIC["This recording has no readings in it."]))
+        app.start_recording("en")
+        running = app.recording["path"].name
+        self.assertEqual((await app.api("GET", "/api/recording", {"name": running}, {}))[0], 409)
+        self.assertEqual((await app.api("POST", "/api/recording/delete", {}, {"name": running}))[0], 409)
+        app.stop_recording()
+        self.assertEqual((await app.api("POST", "/api/recording/delete", {}, {"name": path.name}))[0], 200)
+        self.assertFalse(path.exists())
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "in use")):
+            status, reply = await app.api("POST", "/api/recording/delete", {}, {"name": running, "lang": "en"})
+        self.assertEqual(status, 409)
+        self.assertIn("open in another program", reply["error"])
+
+    async def test_drives_record_by_themselves_with_the_engine(self):
+        app = self.app(rpm=0.0)
+        app.record_by_itself()
+        self.assertIsNone(app.recording, "off unless asked for")
+        self.assertEqual(await app.api("POST", "/api/settings", {}, {"record_drives": True}), (200, {"record_drives": True}))
+        self.assertTrue(self.app().record_drives, "remembered for next time")
+        app.record_by_itself()
+        self.assertIsNone(app.recording, "the engine isn't running yet")
+        app.reader.store(0x0C, 850.0)
+        app.record_by_itself()
+        first = app.recording["path"]
+        self.keep_awake.assert_called_with(True)
+        await app.api("POST", "/api/record", {}, {"on": False})
+        self.keep_awake.assert_called_once()
+        app.record_by_itself()
+        self.assertIsNone(app.recording, "stopped by hand, so it stays stopped for this drive")
+        app.reader.store(0x0C, 0.0)
+        app.record_by_itself()
+        app.reader.store(0x0C, 850.0)
+        app.record_by_itself()
+        self.assertNotEqual(app.recording["path"], first, "the next start of the engine is a new drive")
+        app.reader.store(0x0C, 0.0)
+        app.record_by_itself()
+        self.assertIsNotNone(app.recording, "an engine that stops at a red light doesn't end the drive")
+        app.reader.engine_changed_at -= obd_tool.AUTO_STOP_SECONDS
+        app.record_by_itself()
+        self.assertIsNone(app.recording)
+        self.keep_awake.assert_called_with(False)
+
+    def test_the_laptop_stays_awake_only_while_a_real_engine_runs(self):
+        app = self.app(rpm=0.0)
+        app.stay_awake()
+        self.keep_awake.assert_not_called()
+        app.reader.store(0x0C, 900.0)
+        app.stay_awake()
+        app.stay_awake()
+        self.keep_awake.assert_called_once_with(True)
+        app.elm = None
+        app.stay_awake()
+        self.keep_awake.assert_called_with(False)
+        self.keep_awake.reset_mock()
+        for options in ({"demo_mode": True}, {"copy": True}):
+            self.app(**options).stay_awake()
+        self.keep_awake.assert_not_called()
+
+    def test_the_mark_beside_recordings_cannot_be_worked_back_to_a_vin(self):
+        secret = settings.secret()
+        self.assertEqual(settings.secret(), secret, "made once and kept")
+        mark = car_recordings.car_mark(self.VIN, secret)
+        self.assertNotEqual(mark, hashlib.sha256(self.VIN.encode()).hexdigest()[:12], "trying every serial number would find a plain hash")
+        self.assertNotEqual(mark, car_recordings.car_mark(self.VIN, "another laptop"))
+        self.assertNotIn(secret, "".join(file.read_text(encoding="utf-8-sig") for file in self.logs.glob("*")))
+
+    async def test_a_drive_that_cannot_be_recorded_is_said_on_every_page(self):
+        app = self.app()
+        app.snapshot = {**NewFeatureTests.SNAPSHOT, "module_records": [], "adapter": "", "protocol": "", "freeze": None, "this_drive": None, "more": [], "raw": {}}
+        app.connected_at, app.record_drives = time.monotonic(), True
+        alerts = lambda lang="en": [text for text in app.state(lang)["alerts"] if "recorded" in text or "تُسجَّل" in text]
+        with mock.patch.object(Path, "open", side_effect=OSError(28, "No space left on device")):
+            app.record_by_itself()
+        self.assertIn("No space left", alerts()[0])
+        self.assertTrue(alerts("ar"))
+        await app.api("POST", "/api/settings", {}, {"record_drives": True})
+        self.assertEqual(alerts(), [])
+        app.record_by_itself()
+        app.stop_recording(OSError(28, "No space left on device"))
+        self.assertIn("couldn't be written", alerts()[0])
+        app.start_recording("en")
+        self.assertEqual(alerts(), [], "it records again")
+        app.stop_recording()
+
+    async def test_a_deleted_recording_is_no_longer_linked(self):
+        app = self.app()
+        app.start_recording("en")
+        app.stop_recording()
+        name = app.recording_status("en")["name"]
+        app.moments = [{"name": name}, {"name": "moment_20260101_000000.csv"}]
+        await app.api("POST", "/api/recording/delete", {}, {"name": name})
+        self.assertEqual((app.recording_status("en"), len(app.moments)), ({"on": False, "lines": []}, 1))
+
+    async def test_a_connection_records_keeps_awake_and_saves_by_itself(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=2, interval=0, address=None))
+        app.record_drives, app.recording_declined = True, True
+        elm = ELM(demo.DemoTransport())
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        garage.remember_connection(elm.vehicle, "ELM327", "CAN")
+        elm.calibration = {}
+        updates, awake = [], []
+        step = obd_tool.LiveReader.step
+
+        async def last(reader):
+            updates.append(app.recording is not None)
+            awake.append(app.awake)
+            elm.vehicle["Calibration check"] = app.snapshot["vehicle"]["Calibration check"] = {"7E8": "LATE0001"}
+            app.snapshot["codes"]["Stored"]["7E8"] = []
+            await step(reader)
+        with mock.patch.object(obd_tool.LiveReader, "step", last), mock.patch.object(obd_tool, "REFRESH_SECONDS", 0):
+            await app.session(elm, app.args)
+        self.assertEqual((updates, awake), ([False, True], [False, True]), "a Stop on the last connection doesn't hold for this one")
+        self.assertEqual(len(car_recordings.listing(self.logs)), 1)
+        self.keep_awake.assert_called_with(False)
+        record = garage.load_car(demo.DEMO_VIN)
+        self.assertEqual(record["ecu_history"][-1]["ids"]["7E8"]["Calibration check"], "LATE0001", "a slow computer's answer is saved at the end")
+
+    async def test_the_laptop_stays_awake_in_a_connection_that_records_nothing(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=2, interval=0, address=None))
+        elm = ELM(demo.DemoTransport())
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        await app.session(elm, app.args)
+        self.assertEqual([call.args for call in self.keep_awake.call_args_list], [(True,), (False,)])
+
+    async def test_turning_the_choice_on_starts_with_the_engine_already_running(self):
+        app = self.app()
+        app.start_recording("en")
+        await app.api("POST", "/api/record", {}, {"on": False})
+        await app.api("POST", "/api/settings", {}, {"record_drives": True})
+        app.record_by_itself()
+        self.assertIsNotNone(app.recording, "the earlier Stop was about another recording")
+
+    def test_a_column_that_was_never_filled_is_left_out(self):
+        path = self.write("drive_20260102_100000.csv", "time,Engine RPM (rpm),Speed (km/h)", "2026-01-02T10:00:00.000,800,")
+        self.assertEqual([column["name"] for column in obd_tool.page_recording(path, "en")["columns"]], ["Engine RPM"])
+
+    def test_a_damaged_time_with_a_zone_does_not_stop_the_list(self):
+        self.write("drive_20260102_100000.csv", "time,Engine RPM (rpm)", "2026-01-02T10:00:00.000,800", "2026-01-02T10:00:01.0255+00,810", "2026-01-02T10:00:02.000+02:00,820")
+        self.assertEqual(len(car_recordings.listing(self.logs)), 1)
+        self.assertEqual(len(car_recordings.Recording(self.logs / "drive_20260102_100000.csv", {}).times), 3)
+
+    async def test_turning_the_choice_off_ends_a_recording_that_began_by_itself(self):
+        app = self.app()
+        app.record_drives = True
+        app.record_by_itself()
+        self.assertIsNotNone(app.recording)
+        await app.api("POST", "/api/settings", {}, {"record_drives": False})
+        self.assertIsNone(app.recording)
+        app.record_by_itself()
+        self.assertIsNone(app.recording)
+
+    async def test_the_laptop_stays_awake_during_a_command(self):
+        app = self.app(rpm=0.0)
+        job = app.new_job("explore", {}, "en")
+        seen = []
+        with mock.patch.object(obd_tool, "run_explore", mock.AsyncMock(side_effect=lambda *_: seen.append(app.awake))), mock.patch.object(garage, "add_test"):
+            await app.run_job(app.elm, job)
+        self.assertEqual((job.status, seen, app.awake), ("done", [True], False))
+
+    async def test_a_recording_started_by_hand_is_left_alone(self):
+        app = self.app()
+        app.record_drives = True
+        app.start_recording("en")
+        app.reader.store(0x0C, 0.0)
+        app.reader.engine_changed_at -= obd_tool.AUTO_STOP_SECONDS
+        app.record_by_itself()
+        self.assertIsNotNone(app.recording)
+        await app.api("POST", "/api/settings", {}, {"record_drives": False})
+        self.assertIsNotNone(app.recording)
+        app.stop_recording()
+
+    async def test_demo_and_copies_do_not_record_by_themselves(self):
+        for options in ({"demo_mode": True}, {"copy": True}):
+            app = self.app(**options)
+            app.record_drives = True
+            app.record_by_itself()
+            self.assertIsNone(app.recording, options)
+
+    def test_a_full_disk_ends_the_recording_and_not_the_connection(self):
+        app = self.app()
+        app.record_drives = True
+        app.record_by_itself()
+        app.recording["file"].close()
+        app.recording["file"] = mock.Mock(flush=mock.Mock(side_effect=OSError(28, "No space left on device")))
+        app.recording["writer"] = mock.Mock()
+        app.record_row()
+        self.assertIsNone(app.recording)
+        self.assertIn("No space left", app.recording_status("en")["lines"][0])
+        self.assertIn("No space left", [entry for entry in app.activity.view(0, "en")["entries"]][-1]["text"])
+        app.record_by_itself()
+        self.assertIsNone(app.recording, "it doesn't try again on every update")
+        with mock.patch.object(Path, "open", side_effect=OSError(13, "Permission denied")):
+            self.assertIn("Could not start recording", app.start_recording("en"))
+
+    async def test_only_known_folders_are_opened(self):
+        with mock.patch.object(os, "startfile", create=True) as opened:
+            self.assertEqual((await self.app().api("POST", "/api/folder", {}, {"which": "recordings"}))[0], 200)
+            opened.assert_called_once_with(self.logs)
+            for body in ({"which": "C:/Windows"}, {}):
+                self.assertEqual((await self.app().api("POST", "/api/folder", {}, body))[0], 409)
+            self.assertEqual((await self.app(demo_mode=True).api("POST", "/api/folder", {}, {"which": "recordings"}))[0], 409)
+            opened.assert_called_once()
+
+
 class BluetoothOffTests(unittest.IsolatedAsyncioTestCase):
     async def test_clear_message_when_bluetooth_is_off(self):
         from bleak.exc import BleakBluetoothNotAvailableError, BleakBluetoothNotAvailableReason
@@ -1656,6 +2174,189 @@ class BluetoothOffTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch("bleak.BleakScanner.find_device_by_filter", mock.AsyncMock(side_effect=error)), \
                 mock.patch("builtins.print"), self.assertRaisesRegex(OBDError, "Bluetooth is turned off"):
             await obd_tool.connect_and_run(args, obd_tool.run_info)
+
+
+class AdapterChoiceTests(unittest.IsolatedAsyncioTestCase):
+    """Choosing an adapter whose name Fahis doesn't recognise."""
+
+    ADDRESS = "AA:BB:CC:00:11:22"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(settings, "FILE", Path(folder.name) / "settings.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def app(self, **more):
+        return obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=1, interval=0, **{"address": None, **more}))
+
+    async def test_nearby_devices_are_listed_with_likely_ones_first(self):
+        device = lambda name, address, signal, heard=None: (SimpleNamespace(name=name, address=address), SimpleNamespace(local_name=heard, rssi=signal))
+        found = {str(index): item for index, item in enumerate([device("Speaker", "1", -40), device(None, "2", -30), device("Car Thing", "3", -50),
+                                                                 device("OBDII", "4", -90), device(None, "5", -70, heard="ELM-X")])}
+        with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(return_value=found)):
+            status, listed = await self.app().api("POST", "/api/adapters/find", {}, {})
+        self.assertEqual((status, [(item["name"], item["likely"]) for item in listed]),
+                         (200, [("ELM-X", True), ("OBDII", True), ("Speaker", False), ("Car Thing", False)]), "a device without a name can't be told apart, so it's left out")
+
+    async def test_looking_needs_bluetooth_and_no_connection(self):
+        from bleak.exc import BleakBluetoothNotAvailableError
+        off = BleakBluetoothNotAvailableError("off", mock.Mock())
+        with mock.patch("bleak.BleakScanner.discover", mock.AsyncMock(side_effect=off)):
+            status, reply = await self.app().api("POST", "/api/adapters/find", {}, {"lang": "en"})
+        self.assertEqual(status, 409)
+        self.assertIn("Bluetooth is turned off", reply["error"])
+        app = self.app()
+        app.link = object()
+        self.assertEqual((await app.api("POST", "/api/adapters/find", {}, {}))[0], 409)
+
+    async def test_a_chosen_adapter_is_remembered_used_and_can_be_forgotten(self):
+        app = self.app()
+        seen = []
+
+        async def connect(args, handler, on_adapter):
+            seen.append(args.address)
+            raise OBDError(obd_tool.ADAPTER_NOT_FOUND)
+
+        with mock.patch.object(obd_tool, "connect_and_run", connect):
+            await app.api("POST", "/api/adapters/choose", {}, {"address": self.ADDRESS.lower(), "name": "Car   Thing"})
+            self.assertEqual(app.state("en")["chosen_adapter"], "Car Thing")
+            later = self.app()
+            with self.assertRaisesRegex(OBDError, "Car Thing wasn't found"):
+                await later.connect()
+            await later.api("POST", "/api/adapters/choose", {}, {})
+            with self.assertRaisesRegex(OBDError, "Adapter not found"):
+                await later.connect()
+            with self.assertRaisesRegex(OBDError, "Adapter not found"):
+                await self.app(address="11:22:33:44:55:66").connect()
+        self.assertEqual(seen, [self.ADDRESS, None, "11:22:33:44:55:66"])
+        self.assertIsNone(self.app().chosen_adapter)
+
+    async def test_only_a_real_address_can_be_chosen(self):
+        for address in ("hello", "AA:BB", "../x", 5, "8.8.8.8:35000", "192.168.0.10", "192.168.0.10:0", "192.168.0.10:99999", "example.com:80", "192.168.0.10:٣٥"):
+            self.assertEqual((await self.app().api("POST", "/api/adapters/choose", {}, {"address": address, "name": "x"}))[0], 400)
+        for damaged in ({"adapter": "AA"}, {"adapter": {"address": "AA"}}, {"adapter": {"address": self.ADDRESS}}):
+            settings.save(**damaged)
+            self.assertIsNone(self.app().chosen_adapter)
+
+
+class AdapterKindTests(unittest.IsolatedAsyncioTestCase):
+    """Bluetooth LE layouts seen on real adapters, and adapters on Wi-Fi."""
+
+    def services(self, **layout):
+        char = lambda uuid, properties: SimpleNamespace(uuid=uuid, properties=properties.split())
+        return [SimpleNamespace(uuid=uuid.replace("_", "-"), characteristics=[char(name, properties) for name, properties in chars.items()]) for uuid, chars in layout.items()]
+
+    def named(self, pairs):
+        return [(write.uuid, notify.uuid) for write, notify in pairs]
+
+    def test_the_known_layouts(self):
+        for layout, expected in (
+                ({"0000fff0": {"fff1": "read notify", "fff2": "write-without-response"}}, [("fff2", "fff1")]),
+                ({"0000180a": {"2a29": "read"}, "0000ffe0": {"ffe1": "notify write-without-response"}}, [("ffe1", "ffe1")]),
+                ({"000018f0": {"2af0": "notify", "2af1": "write"}, "e7810a71_73ae": {"bef8": "notify write"}}, [("2af1", "2af0"), ("bef8", "bef8")]),
+                ({"49535343_fe7d": {"8841": "write notify"}, "0000fff0": {"fff1": "notify", "fff2": "write"}}, [("fff2", "fff1")]),
+                ({"0000fff0": {"fff1": "notify write", "fff2": "write"}}, [("fff1", "fff1"), ("fff2", "fff1")]),
+                ({"00001800": {"2a00": "read write notify"}}, [])):
+            self.assertEqual(self.named(obd_tool.serial_pairs(self.services(**layout))), expected)
+
+    def client(self, answers):
+        """A Bluetooth client whose adapter answers only on the characteristics in `answers`."""
+        client = mock.AsyncMock()
+        listening = {}
+
+        async def start(char, callback):
+            if "locked" in char.uuid:
+                raise OSError("not allowed to listen")
+            listening["callback"] = callback
+
+        async def write(char, data, response):
+            if char.uuid in answers:
+                listening["callback"](None, b"ELM327 v1.5\r\r>")
+            elif "refuses" in char.uuid:
+                raise OSError("write not permitted")
+
+        client.start_notify.side_effect, client.write_gatt_char.side_effect = start, write
+        return client
+
+    async def test_a_characteristic_that_refuses_to_be_listened_to_is_passed_over(self):
+        pairs = obd_tool.serial_pairs(self.services(**{"0000fff0": {"locked": "notify", "fff1": "notify", "fff2": "write"}}))
+        transport = await obd_tool.answering_transport(self.client({"fff2"}), pairs)
+        self.assertEqual(transport.notify_char.uuid, "fff1")
+
+    async def test_a_characteristic_that_ignores_commands_is_passed_over(self):
+        pairs = obd_tool.serial_pairs(self.services(**{"0000fff0": {"fff1": "notify write", "refuses": "write", "fff2": "write"}}))
+        client = self.client({"fff2"})
+        real = obd_tool.TextTransport.send
+        with mock.patch.object(obd_tool.TextTransport, "send", lambda transport, command, wait: real(transport, command, 0.05)):
+            transport = await obd_tool.answering_transport(client, pairs)
+            self.assertEqual(transport.write_char.uuid, "fff2")
+            self.assertEqual(client.stop_notify.await_count, 2)
+            with self.assertRaises(OBDError):
+                await obd_tool.answering_transport(self.client(set()), pairs)
+
+    async def test_an_adapter_with_one_layout_is_not_asked_anything_extra(self):
+        client = self.client({"fff2"})
+        await obd_tool.answering_transport(client, obd_tool.serial_pairs(self.services(**{"0000fff0": {"fff1": "notify", "fff2": "write"}})))
+        client.write_gatt_char.assert_not_awaited()
+
+    def test_usual_names_are_recognised(self):
+        for name in ("OBDII", "IOS-Vlink", "vLinker FD-IOS", "VEEPEAK", "OBDBLE", "OBDLink CX", "Viecar", "ELM327"):
+            self.assertTrue(obd_tool.looks_like_adapter(name), name)
+        for name in ("Mi Band", "", None):
+            self.assertFalse(obd_tool.looks_like_adapter(name), name)
+
+    async def wifi_car(self, drop_after=None):
+        """The demo car behind a real TCP connection on this computer, speaking as a Wi-Fi adapter does."""
+        car, served = demo.DemoTransport(), []
+
+        async def serve(reader, writer):
+            with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
+                while True:
+                    command = (await reader.readuntil(b"\r")).decode().strip()
+                    served.append(command)
+                    if drop_after and len(served) > drop_after:
+                        break
+                    reply = "\r".join(await car.send(command)) + "\r\r>"
+                    for start in range(0, len(reply), 20):
+                        writer.write(reply[start:start + 20].encode())
+                        await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addCleanup(server.close)
+        return f"127.0.0.1:{server.sockets[0].getsockname()[1]}", served
+
+    async def test_a_whole_reading_over_wifi(self):
+        address, served = await self.wifi_car()
+        seen = {}
+
+        async def handler(elm, _):
+            seen.update(snapshot=await obd_tool.read_snapshot(elm), name=elm.device_name, address=elm.device_address)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(garage, "CARS_DIR", Path(folder)), mock.patch("builtins.print"):
+            await asyncio.wait_for(obd_tool.connect_and_run(SimpleNamespace(address=address), handler), 30)
+        self.assertEqual((seen["snapshot"]["codes"]["Stored"]["7E8"], seen["name"], seen["address"]), (["P0171"], "Wi-Fi", address))
+        self.assertIn("ATZ", served)
+
+    async def test_a_wifi_adapter_that_goes_away_is_noticed(self):
+        address, _ = await self.wifi_car(drop_after=4)
+        with mock.patch("builtins.print"), self.assertRaisesRegex(OBDError, "stopped answering"):
+            await asyncio.wait_for(obd_tool.connect_and_run(SimpleNamespace(address=address), mock.AsyncMock()), 30)
+
+    async def test_no_wifi_adapter_there(self):
+        server = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
+        address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        server.close()
+        await server.wait_closed()
+        with mock.patch("builtins.print"), mock.patch.object(obd_tool, "WIFI_WAIT_SECONDS", 3), self.assertRaisesRegex(OBDError, "No Wi-Fi adapter answered"):
+            await obd_tool.connect_and_run(SimpleNamespace(address=address), mock.AsyncMock())
+
+    def test_only_addresses_on_a_local_network_count_as_wifi(self):
+        self.assertEqual(obd_tool.wifi_address("192.168.0.10:35000"), ("192.168.0.10", 35000))
+        for address in ("8.8.8.8:35000", "example.com:35000", "AA:BB:CC:00:11:22", "", "192.168.0.10:", "192.168.0.10:-5"):
+            self.assertIsNone(obd_tool.wifi_address(address), address)
 
 
 class AdapterStatusTests(unittest.IsolatedAsyncioTestCase):
@@ -1935,10 +2636,15 @@ class BookFixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(diesel[0][0], "NOx aftertreatment")
 
     def test_fuel_use_and_warning_colours(self):
-        self.assertAlmostEqual(obd_tool.fuel_use({0x10: 10.0, 0x51: "Gasoline", 0x0D: 100})[0], 3.29, places=1)
-        self.assertEqual(obd_tool.fuel_use({0x10: 10.0, 0x51: "Gasoline", 0x0D: 0})[1], "L/h")
+        self.assertAlmostEqual(obd_tool.fuel_use({0x10: 10.0, 0x51: "Gasoline", 0x0D: 100})[1], 3.29, places=1)
+        self.assertIsNone(obd_tool.fuel_use({0x10: 10.0, 0x51: "Gasoline", 0x0D: 0})[1])
         self.assertIsNone(obd_tool.fuel_use({0x10: 10.0, 0x51: "Diesel", 0x0D: 50}))
-        self.assertEqual(obd_tool.fuel_use({0x5E: 6.0, 0x51: "Diesel", 0x0D: 100}), (6.0, "L/100km"))
+        self.assertEqual(obd_tool.fuel_use({0x5E: 6.0, 0x51: "Diesel", 0x0D: 50}), (6.0, 12.0))
+        moving, waiting = (obd_tool.page_fuel_use({0x5E: 6.0, 0x51: "Diesel", 0x0D: speed}, "ar") for speed in (50, 0))
+        self.assertEqual([(item["pid"], item["text"]) for item in moving + waiting], [("FUEL", "6.0"), ("FUEL100", "12.0"), ("FUEL", "6.0"), ("FUEL100", "-")])
+        self.assertEqual({item["pid"]: item["unit"] for item in moving}, {item["pid"]: item["unit"] for item in waiting}, "a graph never mixes units")
+        self.assertIn(moving[0]["name"], i18n.ARABIC.values())
+        self.assertIn(moving[1]["name"], i18n.ARABIC.values())
         self.assertEqual(obd_tool.value_tone(0x05, 106), "warn")
         self.assertEqual(obd_tool.value_tone(0x05, 120), "bad")
         self.assertEqual(obd_tool.value_tone(0x05, 90), "")
@@ -2271,7 +2977,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual([item["state"] for item in car_analysis.findings(stats, values, snapshot, {}, str)][:2], ["warn", "warn"])
 
     def test_self_test_margins_and_misfire_counts(self):
-        result = lambda monitor, value, low, high, state="pass", **more: {"monitor": monitor, "test": 1, "value": value, "low": low, "high": high, "state": state, **more}
+        result = lambda monitor, value, low, high, state="pass", **more: {"module": "7E8", "monitor": monitor, "test": 1, "value": value, "low": low, "high": high, "state": state, **more}
         check = lambda *results: {item["id"]: item for item in car_analysis.check_self_tests({"test_results": list(results)}, lambda monitor: f"M{monitor:02X}")}
         self.assertEqual(check(result(0x21, 0.5, 0, 1))["margins"]["state"], "good")
         self.assertEqual(check(result(0x21, 0.95, 0, 1))["margins"]["state"], "warn")
@@ -2292,6 +2998,78 @@ class AnalysisTests(unittest.TestCase):
         same = {"sessions": [{"averages": {"trim_idle": 8.0}}, {"averages": {"trim_idle": 9.5}}, {"averages": None}]}
         self.assertEqual(self.by_id(stats, values, previous=same)["trend"]["state"], "good")
 
+    def test_margins_on_replies_recorded_from_a_real_car(self):
+        """These six tests passed comfortably on a healthy car, and were still called close to a limit on every visit."""
+        decode = lambda text: obd_tool.decode_test_results("7E8", car_reply(bytes.fromhex(text)))[0]
+        fixed = decode("46 01 01 0A 11 88 11 88 11 88")
+        self.assertEqual((fixed["value"], fixed["low"], fixed["high"]), (fixed["value"],) * 3)
+        self.assertIsNone(car_analysis.headroom(fixed), "SAE J1979 table 157: tests 01 to 04 are constants")
+        self.assertIsNone(car_analysis.headroom(decode("46 02 03 0A 19 50 00 00 19 50")))
+        leak = decode("46 3B 80 FE 00 48 80 00 02 57")
+        self.assertEqual((leak["value"], leak["open_low"], leak["open_high"]), (18.0, True, False), "8000 is the end of a signed scale, not a limit")
+        self.assertAlmostEqual(car_analysis.headroom(leak), (149.75 - 18) / 149.75)
+        self.assertEqual(obd_tool.test_limits(leak), "≤ 149.75")
+        purge = decode("46 3D 88 FE F7 28 E0 80 7F FF")
+        self.assertEqual((purge["value"], purge["low"], purge["open_low"], purge["open_high"]), (-566.0, -2016.0, False, True))
+        self.assertAlmostEqual(car_analysis.headroom(purge), (2016 - 566) / 2016)
+        self.assertFalse(decode("46 3D 88 FE FF E8 C1 80 00 00")["open_low"])
+        self.assertFalse(decode("46 3D 88 81 00 05 00 00 00 09")["open_low"], "0 is a real limit on a signed scale")
+        self.assertEqual(obd_tool.test_limits(decode("46 21 80 01 00 05 00 00 FF FF")), "-")
+        snapshot = {"test_results": [fixed, leak, purge]}
+        self.assertEqual([item["state"] for item in car_analysis.check_self_tests(snapshot, obd_tool.monitor_name)], ["good"])
+
+    def test_two_results_with_the_same_numbers_are_followed_apart(self):
+        result = lambda value, low, high: {"module": "7E8", "monitor": 0x3D, "test": 0x88, "value": value, "low": low, "high": high, "state": "pass", "open_low": False}
+        single = {**result(5, 0, 10), "monitor": 0x21}
+        self.assertEqual(garage.test_keys([result(1, 0, 9), single, result(2, 0, 9)]), ["7E8:3D:88#1", "7E8:21:88", "7E8:3D:88#2"])
+        record = {}
+        garage.remember_tests(record, [result(10, 0, 4000), result(-560, -2000, 8000), single])
+        self.assertEqual(record["test_history"][0]["values"], {"7E8:3D:88#1": 10, "7E8:3D:88#2": -560, "7E8:21:88": 5})
+        previous = {"test_history": record["test_history"] * 3}
+        found = car_analysis.check_test_trends({"test_results": [result(10, 0, 4000), result(-560, -2000, 8000), single]}, previous, obd_tool.monitor_name)
+        self.assertEqual(found["state"], "good", "nothing moved, so nothing slides")
+
+    def test_a_test_that_was_always_close_to_its_limit_is_not_news(self):
+        result = {"module": "7E8", "monitor": 0x35, "test": 0x93, "value": 27.5, "low": 17.5, "high": 27.5, "state": "pass", "open_low": False, "open_high": False}
+        visits = lambda *values: {"test_history": [{"time": "2026-01-01", "values": {"7E8:35:93": value}} for value in values]}
+        state = lambda previous: car_analysis.check_self_tests({"test_results": [result]}, obd_tool.monitor_name, previous)[0]["state"]
+        self.assertEqual(state(visits(27.5, 27.4, 27.5)), "good")
+        self.assertEqual(state(visits(27.5, 27.5)), "warn", "two visits aren't enough to know")
+        self.assertEqual(state(visits(22.0, 25.0, 27.0, 27.5)), "warn", "it used to have room, so this is a change")
+        self.assertEqual(state(None), "warn")
+
+    def test_misfire_counts_have_names(self):
+        self.assertEqual(obd_tool.test_label(0xA2, 0x0B, "en"), "Average misfires over the last 10 drives")
+        self.assertEqual(obd_tool.test_label(0x21, 0x0B, "en"), "Test 0B")
+
+    def test_visits_are_charted_only_where_they_can_be_compared(self):
+        visit = lambda day, **more: {"started": f"2026-01-0{day}T10:00:00", **more}
+        record = {"sessions": [
+            visit(1, averages={"volts_high": 14.2, "idle_rpm": 700, "cold": {"warm_after": 300}}, top_coolant=40, distance=10.0, fuel_used=0.8),
+            visit(2, averages=None, top_coolant=91, distance=1.0, fuel_used=0.9),
+            visit(3, averages={"volts_high": 13.9, "idle_rpm": None, "cold": None}, top_coolant=93, distance=20.0, fuel_used=1.2),
+            visit(4, averages={"cold": {"warm_after": 420}}, top_coolant="hot", distance=20.0, fuel_used=30.0), "damaged"]}
+        trends = {trend["label"]: trend["points"] for trend in car_analysis.visit_trends(record)}
+        self.assertEqual(trends, {
+            "Highest charging voltage": [["2026-01-01T10:00:00", 14.2], ["2026-01-03T10:00:00", 13.9]],
+            "Highest coolant temp": [["2026-01-02T10:00:00", 91], ["2026-01-03T10:00:00", 93]],
+            "Time to warm up from cold": [["2026-01-01T10:00:00", 5.0], ["2026-01-04T10:00:00", 7.0]],
+            "Average fuel use (estimate)": [["2026-01-01T10:00:00", 8.0], ["2026-01-03T10:00:00", 6.0]]},
+            "a cold engine's temperature, a short trip and an impossible fuel figure are left out")
+        self.assertEqual(car_analysis.visit_trends({}), [])
+
+    def test_the_tightest_self_tests_are_charted_by_room_left(self):
+        result = lambda monitor, value, low, high, **more: {"module": "7E8", "monitor": monitor, "test": 1, "value": value, "low": low, "high": high, "state": "pass", **more}
+        history = [{"time": "2026-01-01T10:00:00", "values": {"7E8:21:01": 50, "7E8:3C:01": 40, "7E8:31:01": 10}},
+                   {"time": "2026-02-01T10:00:00", "values": {"7E8:21:01": 50, "7E8:3C:01": 90, "7E8:31:01": 110}}]
+        record = {"test_history": history, "status": {"test_results": [
+            result(0x21, 50, 0, 100), result(0x3C, 90, 0, 100, open_low=True), result(0x31, 110, 0, 100, state="fail"), result(0x35, 5, 0, 100),
+            result(0x36, 5, 0, 0xFFFF, open_low=True, open_high=True)]}}
+        margins = car_analysis.test_margins(record)
+        self.assertEqual([(item["monitor"], [room for _, room in item["points"]]) for item in margins], [(0x31, [90, -9]), (0x3C, [60, 10]), (0x21, [50, 50])])
+        shown = obd_tool.page_trends(record, "ar")
+        self.assertTrue(all(re.search("[\u0600-\u06ff]", item["name"]) for item in shown["margins"]))
+
     def test_drive_summary_adds_up(self):
         stats, values = self.drive(3600, step=1, speed=60, air=10.0, rpm=2000)
         summary = {label: number for label, number, _ in car_analysis.drive_summary(stats)}
@@ -2306,7 +3084,8 @@ class AnalysisTests(unittest.TestCase):
         values = {0x0C: 800, 0x0D: 60, 0x05: 90}
         stats.update(values, {0x0C: 1, 0x0D: 1, 0x05: 1}, 0)
         stats.update(values, {0x0C: 1, 0x0D: 1, 0x05: 1}, 600)
-        self.assertEqual(stats.ranges[0x0C].count, 1)
+        self.assertEqual((stats.ranges[0x0C].count, stats.distance_km), (1, 0.0), "the readings are ten minutes old, so nothing is known about that time")
+        stats.update(values, {0x0C: 1200, 0x0D: 1200, 0x05: 1200}, 1200)
         self.assertAlmostEqual(stats.distance_km, 60 * car_analysis.LONGEST_GAP_SECONDS / 3600)
 
     def test_page_shows_translated_findings_for_the_demo_car(self):
@@ -2324,7 +3103,8 @@ class AnalysisTests(unittest.TestCase):
     def test_earlier_visits_include_fuel_from_older_records(self):
         record = {"sessions": [{"fuel": 40.0, "averages": {}}, "damaged"], "status": {"values": {"Fuel level": "7.8 %"}}}
         self.assertEqual(obd_tool.earlier_visits(record)["fuel"], [40.0, 7.8])
-        self.assertEqual(obd_tool.earlier_visits({}), {"sessions": [], "fuel": [], "followup": [], "test_history": [], "ecu_history": [], "scan": None, "explorer": None})
+        self.assertEqual(obd_tool.earlier_visits({}), {"sessions": [], "fuel": [], "followup": [], "test_history": [], "ecu_history": [], "scan": None, "explorer": None,
+                                                        "use_counters": {}, "last_reading": ""})
 
 
 class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -2469,7 +3249,7 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
     def test_status_readings_keep_code_kinds_and_self_test_values(self):
         vehicle = {"VIN": {"7E8": "AAAAAAAAAHA000000"}}
         result = {"module": "7E8", "monitor": 0x21, "test": 0x85, "value": 0.4, "state": "pass"}
-        data = {"active_codes": ["P0455"], "codes": {"Stored": {"7E8": []}, "Pending": {"7E8": ["P0455"]}}, "test_results": [result, {"state": "not_run"}]}
+        data = {"active_codes": ["P0455"], "codes": {"Stored": {"7E8": []}, "Pending": {"7E8": ["P0455"]}}, "test_results": [result, {**result, "test": 0x86, "value": 0, "state": "not_run"}]}
         garage.remember(vehicle, "status", data)
         garage.remember(vehicle, "status", data)
         record = garage.load_car(garage.car_key(vehicle))
@@ -2513,7 +3293,7 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
         app.snapshot = {"codes": {"Stored": {"7E8": []}, "Pending": {"7E8": []}}, "test_results": []}
         app.reader = SimpleNamespace(values={0x0C: 800.0, 0x0D: 0}, read_at={})
-        elm = SimpleNamespace(demo=False)
+        elm = SimpleNamespace(demo=False, vehicle={"VIN": {"7E8": "KNAAA000AHT000000"}})
         with mock.patch.object(obd_tool, "MOMENT_SECONDS", 0.2):
             app.watch_moment(elm)
             self.assertIsNone(app.moment, "what was there at the start isn't news")
@@ -2529,12 +3309,17 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("950.0", rows[-1])
         app.watch_moment(elm)
         self.assertEqual(len(app.moments), 1, "the same trouble isn't saved twice")
+        later = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
+        _, listed = await later.api("GET", "/api/recordings", {"lang": "en"}, {})
+        self.assertEqual([(item["kind"], item["reason"]) for item in listed], [("moment", ["Faults seen once", "Fuel cap", "P0455"])],
+                         "why it was saved is still known after a restart")
+        self.assertIn("after", car_recordings.about(obd_tool.LOG_DIR)[listed[0]["name"]], "the graph marks where the problem showed")
 
     async def test_moment_recorder_writes_nothing_for_demo_or_copies(self):
         app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
         app.reader = SimpleNamespace(values={0x0C: 800.0}, read_at={})
         app.recent.append((0, "now", {0x0C: 800.0}))
-        app.moment = {"reason": ["P0455"], "until": 0}
+        app.moment = {"reason": ["P0455"], "until": 0, "after": 0}
         app.save_moment(SimpleNamespace(demo=True))
         self.assertEqual((app.moments, (self.folder / "logs").exists()), ([], False))
 
@@ -2610,6 +3395,891 @@ class NewFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rating(1000, 2, False), ("bad", "Slow"))
         self.assertEqual(rating(1000, 60, True), ("bad", "Unreliable"))
         self.assertIsNone(rating(1000, 2, None))
+
+
+class LongAddressCar:
+    """The demo car on 29-bit CAN: the same answers from the same two computers, at the addresses in ISO 15765-4, table 5."""
+
+    LONG = {"7E8": "18 DA F1 10", "7E9": "18 DA F1 18"}
+
+    def __init__(self):
+        self.car, self.asked, self.sent = demo.DemoTransport(), "DB33F1", []
+
+    async def send(self, command, wait=5):
+        self.sent.append(command)
+        if command == "ATDPN":
+            return ["A7"]
+        if command.startswith("ATSH"):
+            self.asked = command[4:]
+        if command.startswith("AT"):
+            return await self.car.send(command)
+        answering = {"DB33F1": ("7E8", "7E9"), "DA10F1": ("7E8",), "DA18F1": ("7E9",)}.get(self.asked, ())
+        lines = [line for line in await self.car.send(command) if line[:3] in answering]
+        return [f"{self.LONG[line[:3]]}{line[3:]}" for line in lines] or ["NO DATA"]
+
+
+class LongAddressTests(unittest.IsolatedAsyncioTestCase):
+    """Cars on 29-bit CAN. None has been tried yet, so these compare one simulated car on both kinds of address."""
+
+    SHORT = {"18DAF110": "7E8", "18DAF118": "7E9", "18DA10F1": "7E0", "18DA18F1": "7E1", "29-bit": "11-bit"}
+
+    async def reading(self, transport):
+        elm = ELM(transport)
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        fixed = {pid: demo.live_bytes(pid, 100.0) for pid in range(0x100)}
+        with mock.patch.object(demo, "live_bytes", lambda pid, now: fixed[pid]):
+            snapshot = await obd_tool.read_snapshot(elm)
+        snapshot["supported"] = sorted(snapshot["supported"])
+        snapshot.pop("voltage")
+        return elm, snapshot
+
+    def shortened(self, data):
+        text = json.dumps(data, sort_keys=True)
+        for long, short in self.SHORT.items():
+            text = text.replace(long, short)
+        return json.loads(text)
+
+    def test_addresses_pair_up_both_ways(self):
+        for request, reply in (("7E0", "7E8"), ("770", "778"), ("18DA10F1", "18DAF110"), ("18DAC7F1", "18DAF1C7")):
+            self.assertEqual((car_address.reply_address(request), car_address.request_address(reply)), (reply, request))
+        self.assertEqual((car_address.header_command("7E0"), car_address.header_command("18DA10F1")), ("ATSH7E0", "ATSHDA10F1"))
+        self.assertEqual(len(car_address.every_request_address(False)), 120)
+        every = car_address.every_request_address(True)
+        self.assertEqual((len(every), len(set(every))), (254, 254))
+        self.assertNotIn("18DAF1F1", every, "the tester doesn't ask itself")
+
+    def test_only_real_frames_are_read(self):
+        self.assertEqual(car_address.read_line("18 DA F1 10 03 41 05 78"), ("18DAF110", bytes.fromhex("03410578")))
+        self.assertEqual(car_address.read_line("7E8 03 41 05 78"), ("7E8", bytes.fromhex("03410578")))
+        for line in ("NO DATA", "SEARCHING...", "18 DB 33 F1 02 01 00", "18 DA F1 10", "7E8", "48 6B 10 41 00 BE", "7E8 03 4", ""):
+            self.assertIsNone(car_address.read_line(line), line)
+
+    async def test_the_same_car_reads_the_same_on_both_kinds_of_address(self):
+        transport = LongAddressCar()
+        long, long_snapshot = await self.reading(transport)
+        _, short_snapshot = await self.reading(demo.DemoTransport())
+        self.assertEqual((long.long_addresses, long.protocol), (True, "ISO 15765-4 CAN 29-bit 500 kbps"))
+        self.assertEqual(self.shortened(long_snapshot), json.loads(json.dumps(short_snapshot, sort_keys=True)))
+        self.assertEqual(long_snapshot["codes"]["Stored"], {"18DAF110": ["P0171"], "18DAF118": []})
+        self.assertIn("ATSHDB33F1", transport.sent)
+        self.assertFalse([command for command in transport.sent if command in ("ATSH7DF", "ATSH7E0")], "no short address may be sent to this car")
+
+    async def test_scan_explore_and_page_on_long_addresses(self):
+        transport = LongAddressCar()
+        elm, snapshot = await self.reading(transport)
+        modules = await car_modules.scan_modules(elm)
+        self.assertEqual([(module["hdr"], module["name"]) for module in modules], [("18DA10F1", "Engine")])
+        found = await car_explorer.explore(elm, say=lambda text: None)
+        self.assertEqual([(module["header"], module["request"]) for module in found["modules"]], [("18DAF110", "18DA10F1")])
+        reader = obd_tool.LiveReader(elm, snapshot["values"], snapshot["values"], "14.0V")
+        for _ in range(4):
+            await reader.step()
+        self.assertTrue(elm.can_group, "several values in one request work the same way")
+        state = obd_tool.dashboard_state(snapshot, reader, lang="en")
+        self.assertEqual([ecu["role"] for ecu in state["ecus"]], ["Engine computer", "Transmission computer"])
+        self.assertIn("Transmission module", [value["name"] for system in state["systems"] if system["id"] == "transmission" for value in system["values"]])
+        services = {command[:2] for command in transport.sent if not command.startswith("AT")}
+        self.assertEqual(services - {"01", "02", "03", "06", "07", "09", "0A", "18", "19", "21", "22"}, set())
+        with self.assertRaisesRegex(OBDError, "29-bit"):
+            await obd_tool.run_profile(elm, SimpleNamespace(name="kia-picanto", year=2017))
+
+    async def test_a_copy_of_such_a_car_plays_back(self):
+        elm, snapshot = await self.reading(LongAddressCar())
+        copy = {"replies": elm.transport.recorder.as_data()}
+        again, replayed = await self.reading(car_copy.CopyTransport(copy))
+        self.assertTrue(again.long_addresses)
+        self.assertEqual(replayed["codes"], snapshot["codes"])
+        self.assertEqual(replayed["module_records"], snapshot["module_records"])
+        self.assertEqual((await again.read_pids([0x0C, 0x05]))[0x05], snapshot["values"][0x05])
+
+
+class HonestReadingTests(unittest.IsolatedAsyncioTestCase):
+    """Late, missing, cut-off or refused replies must never be shown as something they aren't."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        for target, name, value in ((garage, "CARS_DIR", self.folder / "cars"), (obd_tool, "LOG_DIR", self.folder / "logs"), (obd_tool, "REPORT_DIR", self.folder / "reports")):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def late_adapter(self, delays):
+        """An adapter that answers ATx with "x OK", one command after the other. `delays` says how long each answer takes, or None if it's lost."""
+        client, loop = mock.AsyncMock(), asyncio.get_running_loop()
+        transport, free = obd_tool.BleTransport(client, SimpleNamespace(properties=["write"]), None), [0.0]
+
+        async def write(_, data, response):
+            command = data.decode().strip()
+            if delays.get(command, 0) is None:
+                return
+            free[0] = max(free[0], loop.time()) + delays.get(command, 0)
+            loop.call_at(free[0], transport.on_data, None, f"{'ELM327 v1.5' if command == 'ATI' else command[2:] + ' OK'}\r\r>".encode())
+
+        client.write_gatt_char.side_effect = write
+        return transport
+
+    async def test_a_late_reply_is_not_taken_for_the_next_one(self):
+        transport = self.late_adapter({"AT1": 0.15})
+        self.assertIsNone(await transport.send("AT1", 0.05))
+        for number in (2, 3, 4):
+            self.assertEqual(await transport.send(f"AT{number}", 1), [f"{number} OK"])
+
+    async def test_a_reply_that_arrives_much_later_is_dropped_however_slow_the_adapter_is(self):
+        with mock.patch.object(obd_tool, "LATE_REPLY_SECONDS", 0.03), mock.patch.object(obd_tool, "NAME_SECONDS", 0.5):
+            transport = self.late_adapter({"AT1": 0.3, "ATI": 0.12, "AT2": 0.12, "AT3": 0.12})
+            self.assertIsNone(await transport.send("AT1", 0.05))
+            self.assertEqual([await transport.send(command, 1) for command in ("AT2", "AT3", "AT4")], [["2 OK"], ["3 OK"], ["4 OK"]])
+
+    async def test_an_adapter_that_lost_a_reply_goes_on_at_once(self):
+        with mock.patch.object(obd_tool, "LATE_REPLY_SECONDS", 0.03):
+            transport = self.late_adapter({"AT1": None})
+            self.assertIsNone(await transport.send("AT1", 0.05))
+            began = time.monotonic()
+            self.assertEqual(await transport.send("AT2", 5), ["2 OK"])
+            self.assertLess(time.monotonic() - began, 1)
+
+    async def test_an_adapter_that_is_gone_is_given_up_on(self):
+        with mock.patch.object(obd_tool, "LATE_REPLY_SECONDS", 0.02), mock.patch.object(obd_tool, "NAME_SECONDS", 0.02):
+            transport = obd_tool.MeasuredTransport(self.late_adapter({command: None for command in ("AT1", "AT2", "AT3", "ATI")}))
+            self.assertIsNone(await transport.send("AT1", 0.02))
+            self.assertIsNone(await transport.send("AT2", 0.02))
+            with self.assertRaisesRegex(OBDError, "stopped answering"):
+                await transport.send("AT3", 0.02)
+
+    def test_the_live_log_hides_the_vin_under_any_command(self):
+        activity = obd_tool.Activity()
+        for lines in (["7E8 10 14 62 F1 90 4B 4E 41", "7E8 21 41 41 30 30 30 41 48"], ["7E8 10 14 49 02 01 4B 4E 41"], ["18 DA F1 10 10 14 49 02 01 4B 4E 41"], ["7E8 07 49 06 01 12 34 AB CD"]):
+            activity.command("22F191", lines, 5)
+        activity.command("010C", ["7E8 04 41 0C 49 02"], 5)
+        entries = activity.view(0, "en")["entries"]
+        self.assertEqual([(entry["hidden"], entry["reply"]) for entry in entries], [(True, [])] * 4 + [(False, ["7E8 04 41 0C 49 02"])])
+
+    async def test_a_module_reply_must_repeat_what_was_asked(self):
+        elm = ELM(FakeTransport({"22F187": ["7E8 07 62 F1 88 41 42 43 44"], "1902AF": ["7E8 03 59 0B AF"], "2101": ["7E8 03 61 02 05"]}))
+        for request in ("22F187", "1902AF", "2101"):
+            self.assertIsNone(await elm.module_request("7E0", "7E8", request), request)
+
+    async def test_a_cut_off_list_of_codes_is_asked_for_again(self):
+        whole = ["7E8 10 0A 43 04 01 33 04 20", "7E8 21 03 00 01 71 00 00 00"]
+        elm = ELM(FakeTransport({"03": Sequence([whole[:1], whole[:1], whole, whole, whole, whole])}))
+        self.assertEqual(decode_dtcs((await elm.request_all(3))["7E8"]), ["P0133", "P0420", "P0300", "P0171"])
+        elm = ELM(FakeTransport({"03": whole[:1]}))
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+            self.assertEqual(await elm.request_all(3), {}, "never complete means not read, not two codes")
+
+    async def test_a_gearbox_answering_first_does_not_hide_the_engines_values(self):
+        both = ["7E9 06 41 00 80 00 00 00", "7E8 06 41 00 98 18 00 00"]
+        elm = ELM(FakeTransport({"0100": Sequence([both[:1], both, both])}))
+        elm.vehicle = {"Module name": {"7E8": "ECM", "7E9": "TCM"}}
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+            self.assertIn(0x0C, await elm.supported_pids())
+
+    def test_a_computer_counts_as_known_by_its_vin_or_calibration_too(self):
+        self.assertEqual(obd_tool.known_modules({"VIN": {"7E8": "X"}, "Calibration ID": {"7E9": "Y"}, "Module name": {}}), ["7E8", "7E9"])
+        self.assertEqual(obd_tool.known_modules(None), [])
+
+    async def test_a_clear_the_engine_refused_is_not_called_done(self):
+        car = demo.DemoTransport()
+
+        class Refusing:
+            async def send(self, command, wait=5):
+                return ["7E8 03 7F 04 22", "7E9 01 44"] if command == "04" else ["7E8 04 41 0C 00 00"] if command == "010C" else await car.send(command)
+
+        with contextlib.redirect_stdout(io.StringIO()) as shown, self.assertRaisesRegex(OBDError, "did not confirm"):
+            await obd_tool.run_clear(ELM(Refusing()), SimpleNamespace(answer="CLEAR"))
+        self.assertNotIn("Codes cleared.", shown.getvalue())
+
+    async def test_a_clear_the_engine_never_answered_is_not_called_done(self):
+        class Quiet(demo.DemoTransport):
+            engine_answers = False
+
+            async def send(self, command, wait=5):
+                if command[:4] == "010C":
+                    return ["7E8 04 41 0C 00 00"]
+                if command in ("03", "07", "0A"):
+                    return [line for line in demo.frames("7E9", [int(command, 16) + 0x40, 0]) + demo.frames("7E8", [int(command, 16) + 0x40, 0]) if self.engine_answers == line.startswith("7E8")]
+                return (["7E8 01 44"] if self.engine_answers else ["7E9 01 44"]) if command == "04" else await super().send(command, wait)
+
+        car, shown = Quiet(), io.StringIO()
+        elm = ELM(car)
+        elm.vehicle = {"VIN": {"7E8": "KNAAA000AHT000000"}, "Module name": {"7E8": "ECM", "7E9": "TCM"}}
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()), contextlib.redirect_stdout(shown):
+            with self.assertRaisesRegex(OBDError, "did not confirm"):
+                await obd_tool.run_clear(elm, SimpleNamespace(answer="CLEAR"))
+            self.assertNotIn("Codes cleared.", shown.getvalue(), "the gearbox can't speak for the engine")
+            car.engine_answers = True
+            await obd_tool.run_clear(elm, SimpleNamespace(answer="CLEAR"))
+        self.assertIn("Codes cleared.\nNo answer from 7E9", shown.getvalue())
+
+    def check(self, **changes):
+        snapshot = {**NewFeatureTests.SNAPSHOT, **changes}
+        return {item["id"]: item for item in car_analysis.used_car_check(snapshot, {0x31: "65535+", 0x30: "255+"}, 2017)}
+
+    def test_the_used_car_check_never_approves_what_it_did_not_read(self):
+        vehicle = {"VIN": {"7E8": "AAAAAAAAAHA000000"}, "Module name": {"7E8": "ECM", "7E9": "TCM"}}
+        nothing, only_gearbox = {"7E8": [], "7E9": []}, {"7E9": []}
+        silent = self.check(vehicle=vehicle, codes={"Stored": only_gearbox, "Pending": nothing, "Permanent": nothing})["codes"]
+        self.assertEqual((silent["state"], silent["values"]["modules"]), ("unknown", "7E8"))
+        self.assertEqual(self.check(vehicle=vehicle, codes={"Stored": nothing, "Pending": only_gearbox, "Permanent": {}})["codes"]["state"], "unknown")
+        self.assertEqual(self.check(monitors={})["codes"]["state"], "unknown", "the warning light wasn't read either")
+        self.assertEqual(self.check(monitors={})["unfinished"]["state"], "unknown")
+        self.assertIn("didn't answer the request for permanent", self.check(codes={"Stored": {"7E8": []}, "Pending": {"7E8": []}, "Permanent": {}})["codes"]["text"])
+        for record in ({"codes": [], "read_codes": False}, {"codes": [], "complete": False}):
+            self.assertEqual(self.check(module_records=[{"codes": []}, record])["past"]["state"], "unknown", record)
+
+    def test_no_self_test_run_is_not_praised(self):
+        result = {"module": "7E8", "monitor": 0x21, "test": 0x80, "value": 0, "low": 0, "high": 0, "state": "not_run"}
+        self.assertEqual(car_analysis.check_self_tests({"test_results": [result]}, str)[0]["state"], "unknown")
+
+    def test_a_cylinder_that_never_misfired_is_not_named(self):
+        misfires = lambda count: {"module": "7E8", "monitor": 0xA2, "test": 0x0C, "value": count, "low": 0, "high": 100, "state": "pass", "open_low": True, "open_high": False}
+        titles = lambda count: [item["title"] for item in car_analysis.check_self_tests({"test_results": [misfires(count)]}, str)]
+        self.assertEqual(len(titles(0)), 1)
+        self.assertEqual(len(titles(3)), 2)
+
+    async def test_a_switched_off_car_ends_the_connection(self):
+        car = demo.DemoTransport()
+        off = []
+
+        class Car:
+            async def send(self, command, wait=5):
+                return ["NO DATA"] if off and not command.startswith("AT") else await car.send(command)
+
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        elm = ELM(Car())
+        elm.demo = True
+        await elm.setup()
+        with mock.patch.object(obd_tool, "SLOW_STALE_SECONDS", 0.2):
+            running = asyncio.create_task(app.session(elm, None))
+            while app.elm is None:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.4)
+            self.assertFalse(running.done(), "a car that answers stays connected")
+            off.append(True)
+            with self.assertRaisesRegex(OBDError, "did not answer"):
+                await asyncio.wait_for(running, 10)
+
+    def test_old_readings_are_not_counted_as_engine_time(self):
+        stats, values = car_analysis.DriveStats(), {0x0C: 2000, 0x0D: 60}
+        for second in range(61):
+            stats.update(values, {0x0C: min(second, 10), 0x0D: min(second, 10)}, second)
+        self.assertEqual(stats.seconds["running"], 10 + car_analysis.LONGEST_GAP_SECONDS)
+
+    async def test_stretched_intake_pressure(self):
+        """A real turbo car reports 2D (450 kPa) as the top of the scale, so 38 hex is 98.8 kPa and not 56."""
+        replies = car_replies(**{"0100": ["7E8 06 41 00 00 20 00 01"], "0120": ["7E8 06 41 20 00 00 00 01"], "0140": ["7E8 06 41 40 00 02 00 00"],
+                                 "010B": ["7E8 03 41 0B 38"], "014F": ["7E8 06 41 4F 00 00 00 2D"]})
+        elm = ELM(FakeTransport(replies))
+        elm.vehicle = {"VIN": {}}
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+            self.assertAlmostEqual((await obd_tool.read_snapshot(elm))["values"][0x0B], 98.8, places=1)
+            self.assertEqual(elm.decode(0x0C, bytes([0x1A, 0xF8])), 1726.0, "only the intake pressure is stretched")
+            elm = ELM(FakeTransport(replies))
+            self.assertIn(0x0B, await obd_tool.live_pids(elm))
+            self.assertAlmostEqual(await elm.read_pid(0x0B), 98.8, places=1, msg="the terminal shows what the app shows")
+            replies["014F"] = ["7E8 06 41 4F 00 00 00 00"]
+            elm = ELM(FakeTransport(replies))
+            elm.vehicle = {"VIN": {}}
+            self.assertEqual((await obd_tool.read_snapshot(elm))["values"][0x0B], 56)
+
+    def test_a_sensor_the_car_says_it_lacks_is_not_shown(self):
+        names = [item["name"] for item in car_modules.decode_standard(0x67, bytes.fromhex("017800"))]
+        self.assertEqual(len(names), 1, names)
+        self.assertEqual(len(car_modules.decode_standard(0x67, bytes.fromhex("037850"))), 2)
+
+    def test_two_calibration_ids_are_kept_apart(self):
+        reply = bytes([0x49, 0x04, 2]) + b"AAA-111".ljust(16, b"\0") + b"BBB-222".ljust(16, b"\0")
+        self.assertEqual(obd_tool.decode_text(reply), "AAA-111, BBB-222")
+        self.assertEqual(garage.car_key({"Calibration ID": {"7E8": "AAA-111, BBB-222"}}), "AAA-111BBB-222", "a car known only by these keeps its file")
+        snapshot = {"vehicle": {"Calibration ID": {"7E8": "AAA-111, BBB-222"}}}
+        self.assertEqual(obd_tool.ecu_changes(snapshot, {"ecu_history": [{"time": "", "ids": {"7E8": {"Calibration ID": "AAA-111BBB-222"}}}]}), {},
+                         "how earlier versions wrote the same two")
+
+    def test_small_readings_keep_their_meaning(self):
+        self.assertEqual((obd_tool.format_value(0.96, 0x44), obd_tool.format_value(1.04, 0x24), obd_tool.format_value(0.455, 0x14)), ("0.960", "1.040", "0.46"))
+        self.assertEqual((obd_tool.format_value(14.12, 0x42), obd_tool.format_value(88, 0x05), obd_tool.format_value("255+", 0x30)), ("14.1", "88", "255+"))
+
+    def test_where_a_car_was_built(self):
+        for vin, country in (("MR0", "Thailand"), ("MA3", "India"), ("MHF", "Indonesia"), ("7SA", "United States"), ("7A4", "New Zealand"), ("U5Y", "Slovakia"), ("KNA", "South Korea"),
+                             ("WVW", "Germany"), ("SNA", "Germany"), ("SAJ", "United Kingdom"), ("VF1", "France"), ("VSS", "Spain"), ("JTD", "Japan"), ("93H", "Brazil"), ("RL4", "Asia")):
+            self.assertEqual(obd_tool.built_in(vin), country, vin)
+
+    async def test_saved_cars_survive_file_problems(self):
+        elm = ELM(None)
+        elm.vehicle = {"VIN": {"7E8": "KNAAA000AHT000000"}}
+        snapshot = {**NewFeatureTests.SNAPSHOT, "values": {}, "supported": set(), "voltage": "14V", "freeze": None}
+        with mock.patch.object(os, "replace", side_effect=PermissionError(13, "in use")), mock.patch("builtins.print") as shown:
+            obd_tool.remember_snapshot(elm, snapshot)
+        self.assertIn("in use", shown.call_args.args[0])
+        garage.save_car("CAR1", {"vehicle": {}})
+        (garage.CARS_DIR / "CAR2.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual([car["key"] for car in garage.summaries()], ["CAR1"], "a damaged file leaves no empty card")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "in use")):
+            self.assertEqual(garage.summaries(), [], "a file that can't be opened doesn't stop the app")
+
+    async def test_a_file_problem_in_a_command_keeps_the_car(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
+        app.elm = ELM(demo.DemoTransport())
+        app.elm.vehicle = {"VIN": {"7E8": "KNAAA000AHT000000"}}
+        app.submit("codes", {}, "en")
+        with mock.patch.object(garage, "remember", side_effect=PermissionError(13, "in use")), mock.patch.object(garage, "add_test"):
+            await app.run_waiting_jobs(app.elm)
+        self.assertEqual(app.jobs[0].status, "failed")
+        self.assertIn("P0171", app.jobs[0].output)
+        self.assertIn("in use", app.jobs[0].output)
+
+    async def visit(self, fuel, transport=None, **live):
+        """One short connection to the simulated car, outside demo mode."""
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=2, interval=0, address=None))
+        elm = ELM(transport or demo.DemoTransport())
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        real = demo.live_bytes
+        with mock.patch.object(demo, "live_bytes", lambda pid, now: [int(fuel * 2.55)] if pid == 0x2F else real(pid, now)):
+            await app.session(elm, app.args)
+        return app, garage.load_car(demo.DEMO_VIN)
+
+    async def test_a_fill_up_between_two_visits_is_recorded(self):
+        _, record = await self.visit(20)
+        self.assertNotIn("refuels", record)
+        _, record = await self.visit(90)
+        self.assertEqual([(round(item["before"], -1), round(item["after"], -1)) for item in record["refuels"]], [(20, 90)])
+        _, record = await self.visit(88)
+        self.assertEqual(len(record["refuels"]), 1)
+
+    async def test_a_late_calibration_check_is_saved_when_the_connection_ends(self):
+        app, record = await self.visit(50)
+        self.assertEqual(record["ecu_history"][-1]["ids"]["7E8"]["Calibration check"], "1234ABCD")
+        elm = ELM(None)
+        elm.vehicle = {"VIN": {"7E8": demo.DEMO_VIN}}
+        app.snapshot["vehicle"]["Calibration check"] = {"7E8": "99999999"}
+        readings = len(record["history"])
+        app.save_late_identity(elm)
+        record = garage.load_car(demo.DEMO_VIN)
+        self.assertEqual((record["ecu_history"][-1]["ids"]["7E8"]["Calibration check"], len(record["history"])), ("99999999", readings))
+
+    async def test_a_value_the_car_never_answers_does_not_hide_a_silent_car(self):
+        reader = obd_tool.LiveReader(None, [0x0C, 0x5C], {0x0C: 800.0, 0x5C: None})
+        began = time.monotonic()
+        with mock.patch.object(obd_tool.time, "monotonic", return_value=began + 60):
+            reader.store(0x0C, None)
+            reader.store(0x5C, None)
+            self.assertGreater(reader.quiet_seconds(), 59)
+        self.assertEqual(reader.values, {0x0C: 800.0, 0x5C: None})
+
+    async def test_the_page_says_when_the_car_was_last_read(self):
+        reader = obd_tool.LiveReader(None, [0x0C], {0x0C: 800.0})
+        reader.last_reading = obd_tool.datetime(2026, 1, 1, 12, 0, 5)
+        reader.store(0x0C, None)
+        snapshot = {**NewFeatureTests.SNAPSHOT, "module_records": [], "adapter": "", "protocol": "", "freeze": None, "this_drive": None, "more": [], "raw": {}}
+        self.assertEqual(obd_tool.dashboard_state(snapshot, reader)["time"], "12:00:05")
+        reader.store(0x0C, 900.0)
+        self.assertNotEqual(obd_tool.dashboard_state(snapshot, reader)["time"], "12:00:05")
+
+    def test_a_light_nobody_reported_is_not_called_off(self):
+        vehicle, off = {"VIN": {"7E8": "X"}, "Module name": {"7E9": "TCM"}}, {"mil": False, "tests": []}
+        state = lambda **monitors: car_analysis.light_state({"vehicle": vehicle, "monitors": monitors, "codes": {}})
+        self.assertIsNone(state(), "nothing answered")
+        self.assertIsNone(state(**{"7E9": off}), "only the gearbox answered, and it doesn't run the light")
+        self.assertIs(state(**{"7E8": off}), False)
+        self.assertIs(state(**{"7E9": {**off, "mil": True}}), True)
+        self.assertIs(car_analysis.light_state({"vehicle": {}, "monitors": {"18DAF110": off}, "codes": {}}), False)
+
+    async def test_an_engine_computer_that_said_nothing_is_not_faultless(self):
+        car = demo.DemoTransport()
+
+        class Quiet:
+            async def send(self, command, wait=5):
+                lines = await car.send(command, wait)
+                return [line for line in lines if not line.startswith("7E8")] or ["NO DATA"] if command in ("0101", "03", "07") else lines
+
+        with mock.patch.object(asyncio, "sleep", mock.AsyncMock()):
+            app, record = await self.visit(50, Quiet())
+        self.assertEqual((record["status"]["light"], record["status"]["unread"]), (None, ["7E8"]))
+        saved = garage.summaries()[0]
+        self.assertEqual((saved["light"], saved["unread"]), (None, True))
+        state = obd_tool.dashboard_state(app.snapshot, app.reader)
+        self.assertEqual((state["light"], state["unread"]), (None, ["7E8"]))
+        self.assertEqual({item["id"]: item["state"] for item in obd_tool.car_check(app.snapshot, app.reader.values)}["codes"], "unknown")
+        stored = {**app.snapshot, "codes": {"Stored": {"7E9": ["P0700"]}, "Pending": {}, "Permanent": {}}}
+        found = {item["id"]: item for item in car_analysis.used_car_check(stored, {})}["codes"]
+        self.assertEqual(found["state"], "bad")
+        self.assertIn("didn't say whether", found["text"], "the light isn't called off")
+
+    def test_saved_values_are_shown_in_the_page_language(self):
+        saved = {"Coolant temp": "88 °C", "Fuel system 1": "Closed loop", "EGR error": "Not reported %", "Oil temp": "- °C", "Fuel type": "Gasoline"}
+        shown = {item["name"]: item["text"] for item in obd_tool.page_saved_values(saved, "ar")}
+        self.assertEqual(shown[i18n.ARABIC["EGR error"]], i18n.ARABIC["Not reported"], "no unit after it, even in a record saved before")
+        self.assertEqual(shown[i18n.ARABIC["Fuel type"]], i18n.ARABIC["Gasoline"])
+        self.assertEqual([item["text"] for item in obd_tool.page_saved_values(saved, "en")], ["88 °C", "Closed loop", "Not reported", "-", "Gasoline"])
+        older = obd_tool.page_saved_values({"Coolant temp": "88 C", "Oil temp": "Not reported C"}, "ar")
+        self.assertEqual([item["text"] for item in older], [f"88 {i18n.ARABIC['°C']}", i18n.ARABIC["Not reported"]], "records from before units were written °C")
+        snapshot = {**NewFeatureTests.SNAPSHOT, "voltage": "12.0V", "freeze": None, "supported": set(), "values": {0x2D: "Not reported", 0x05: 88}}
+        self.assertEqual(obd_tool.status_record(snapshot)["values"], {"EGR error": "Not reported", "Coolant temp": "88 °C"})
+
+    async def test_a_deleted_car_stays_deleted_until_it_connects_again(self):
+        app, _ = await self.visit(50)
+        app.elm = app.link = ELM(demo.DemoTransport())
+        app.drive = {"id": "1", "started": garage.now(), "seconds": 0}
+        app.elm.vehicle = {"VIN": {"7E8": demo.DEMO_VIN}}
+        app.drive_began = time.monotonic()
+        self.assertEqual((await app.api("POST", "/api/car/delete", {}, {"key": demo.DEMO_VIN}))[0], 200)
+        app.save_drive(app.elm, app.snapshot)
+        app.save_late_identity(app.elm)
+        obd_tool.remember_snapshot(app.elm, app.snapshot)
+        obd_tool.remember_result(app.elm, "modules", {})
+        app.submit("codes", {}, "en")
+        await app.run_waiting_jobs(app.elm)
+        self.assertEqual((app.jobs[-1].status, garage.summaries()), ("done", []))
+        _, record = await self.visit(50)
+        self.assertTrue(record["history"], "a new connection saves it again")
+
+    async def test_a_running_command_can_be_stopped(self):
+        car, app = ExplorerCar(), obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.elm = ELM(car)
+        app.elm.demo, app.elm.vehicle = True, {}
+        app.submit("explore", {}, "en")
+        send = car.send
+
+        async def slow(command, wait=5):
+            if len(car.sent) == 40:
+                self.assertTrue(app.jobs[0].view()["can_stop"])
+                self.assertEqual((await app.api("POST", "/api/job/stop", {}, {"id": app.jobs[0].number}))[0], 200)
+            return await send(command, wait)
+        car.send = slow
+        await app.run_waiting_jobs(app.elm)
+        job = app.jobs[0]
+        self.assertEqual((job.status, job.view()["can_stop"]), ("stopped", False))
+        self.assertIn("isn't kept", job.output)
+        self.assertEqual(car.sent[-3:], ["ATCRA", "ATFCSM0", "ATSH7DF"], "the adapter is left asking every computer again")
+        self.assertLess(len(car.sent), 60)
+        self.assertEqual((await app.api("POST", "/api/job/stop", {}, {"id": job.number, "lang": "en"}))[1]["error"], "That command has already finished.")
+        await app.elm.transport.send("010C")
+
+    async def test_a_stop_at_any_moment_leaves_the_adapter_asking_everyone(self):
+        async def run(stop_at):
+            car, app = ExplorerCar(), obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+            app.elm, send = ELM(car), car.send
+            app.elm.demo, app.elm.vehicle = True, {"VIN": {"7E8": ""}, "Module name": {"7E9": ""}}
+            job = app.submit("ecuread", {}, "en")[0]
+
+            async def counted(command, wait=5):
+                if len(car.sent) == stop_at:
+                    app.stop_job(job.number)
+                return await send(command, wait)
+            car.send = counted
+            await app.run_waiting_jobs(app.elm)
+            return job.status, car
+
+        status, whole = await run(None)
+        self.assertEqual(status, "done")
+        last = len(whole.sent)
+        for stop_at in (*range(0, last, 17), *range(last - 6, last)):
+            _, car = await run(stop_at)
+            header = next(command for command in reversed(car.sent) if command.startswith("ATSH"))
+            listening = next(command for command in reversed(car.sent) if command.startswith("ATCRA"))
+            self.assertEqual((header, listening), ("ATSH7DF", "ATCRA"), f"stopped at request {stop_at} of {last}: a clear would reach one computer only")
+
+    async def test_a_request_to_everyone_never_goes_to_one_computer(self):
+        transport = FakeTransport({"22F187": ["7E8 04 62 F1 87 41"], "04": ["7E8 01 44"]})
+        elm = ELM(transport)
+        await elm.module_request("7E0", "7E8", "22F187", keep_address=True)
+        await elm.request(0x04)
+        self.assertEqual(transport.sent[-4:], ["ATCRA", "ATFCSM0", "ATSH7DF", "04"])
+
+    async def test_a_stop_that_comes_too_late_does_not_reach_the_live_readings(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.elm = ELM(demo.DemoTransport())
+        app.elm.demo = True
+
+        async def last_step(elm, _):
+            app.stop_job(app.jobs[0].number)
+        app.submit("codes", {}, "en")
+        with mock.patch.object(obd_tool, "run_codes", last_step):
+            await app.run_waiting_jobs(app.elm)
+        self.assertEqual(app.jobs[0].status, "done")
+        self.assertTrue(await app.elm.transport.send("010C"))
+
+    async def test_a_clear_can_be_dropped_only_before_it_starts(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.elm = ELM(demo.DemoTransport())
+        app.elm.demo = True
+        app.submit("clear", {"answer": "CLEAR"}, "en")
+        job = app.jobs[0]
+        self.assertTrue(job.view()["can_stop"])
+        self.assertIsNone(app.stop_job(job.number, "en"))
+        self.assertEqual((job.status, app.waiting), ("stopped", []))
+        app.submit("clear", {"answer": "CLEAR"}, "en")
+        app.jobs[1].status = "running"
+        self.assertFalse(app.jobs[1].view()["can_stop"])
+        self.assertIn("runs to its end", app.stop_job(app.jobs[1].number, "en"))
+        self.assertIsNotNone(app.stop_job(99, "en"))
+
+    async def test_moments_stay_with_their_car(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=1, interval=0, address=None))
+        for vin, kept in (("KNAAA000AHT000000", False), ("KNAAA000AHT000000", True), ("KNAAA000AHT000001", False)):
+            app.moments.append({"time": "2026-01-01T00:00:00", "reason": ["P0455"], "file": "", "name": ""})
+            app.last_summary = {"file": "the last drive"}
+            elm = ELM(demo.DemoTransport())
+            elm.demo = True
+            await elm.setup()
+            elm.vehicle = {**await obd_tool.read_identity(elm), "VIN": {"7E8": vin}}
+            await app.session(elm, app.args)
+            self.assertEqual((bool(app.moments), app.last_summary is not None), (kept, kept), vin)
+
+    async def test_choosing_an_adapter_after_disconnect_does_not_connect(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
+        for state, connects in (("off", False), ("on", True)):
+            app.link_state = state
+            with mock.patch.object(app, "switch_connection") as switch:
+                await app.api("POST", "/api/adapters/choose", {}, {"address": "AA:BB:CC:DD:EE:FF", "name": "OBDII"})
+            self.assertEqual(switch.called, connects, "the driver was told it's safe to unplug the adapter")
+        settings.save(adapter=None)
+
+    async def test_demo_mode_never_shows_real_reports(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        report = Path(folder.name) / "report_20260101_000000.txt"
+        report.write_text("VIN KNAAA000AHT000000", encoding="utf-8")
+        with mock.patch.object(obd_tool, "REPORT_DIR", Path(folder.name)):
+            for is_demo, listed in ((True, 0), (False, 1)):
+                app = obd_tool.DashboardApp(SimpleNamespace(demo=is_demo, samples=None, interval=0, address=None))
+                self.assertEqual(len((await app.api("GET", "/api/reports", {}, {}))[1]), listed)
+                self.assertEqual((await app.api("GET", "/api/report", {"name": report.name}, {}))[0], 404 if is_demo else 200)
+            demo_app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+            self.assertEqual((await demo_app.api("POST", "/api/report/delete", {}, {"name": report.name}))[0], 404)
+        self.assertTrue(report.exists())
+        garage.save_car("KNAAA000AHT000000", {"vehicle": {"VIN": {"7E8": "KNAAA000AHT000000"}}})
+        for method, path in (("GET", "/api/car"), ("POST", "/api/car/delete"), ("POST", "/api/car/name"), ("POST", "/api/car/tank")):
+            wanted = {"key": "KNAAA000AHT000000", "name": "x", "litres": 40}
+            self.assertIn((await demo_app.api(method, path, wanted, wanted))[0], (400, 404), path)
+        self.assertEqual(garage.load_car("KNAAA000AHT000000"), {"vehicle": {"VIN": {"7E8": "KNAAA000AHT000000"}}})
+
+    async def test_a_waiting_clear_does_not_hold_the_connection(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.elm = ELM(demo.DemoTransport())
+        app.submit("clear", {"answer": "CLEAR"}, "en")
+        self.assertIsNone(app.disconnect("en"), "nothing has been sent to the car yet")
+        app.fail_waiting_jobs()
+        self.assertEqual(app.jobs[0].status, "failed")
+
+    async def test_the_live_car_is_not_shown_as_the_copy_being_opened(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.snapshot, app.connecting = {}, mock.Mock()
+        with mock.patch.object(car_copy, "load_copy", return_value={"replies": {}, "saved": "2026-01-01T00:00:00"}):
+            self.assertIsNone(app.open_car_copy("car_20260101_000000.json", "en"))
+        state = app.state("en")
+        self.assertEqual((state["connected"], state["message"]), (False, obd_tool.READING_COPY))
+        app.connecting.cancel.assert_called_once()
+
+    async def test_a_copy_closed_after_disconnect_is_not_shown_as_a_live_car(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        app.snapshot, app.connecting, app.copy, app.was_disconnected = {}, mock.Mock(), {"file": "x"}, True
+        app.close_car_copy()
+        self.assertFalse(app.state("en")["connected"])
+        app.mark_disconnected()
+        self.assertFalse(app.switching)
+
+    async def test_another_adapters_details_go_when_one_is_chosen(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
+        app.adapter = SimpleNamespace(version="ELM327 v1.5", device_name="OBDII-A", device_address="AA:BB:CC:00:11:22", description=None)
+        choose = lambda **body: app.api("POST", "/api/adapters/choose", {}, {"lang": "en", **body})
+        self.assertEqual((await choose(address="", name="Wi-Fi "))[0], 400, "an empty box isn't a choice")
+        self.assertEqual((await choose(address="AA:BB:CC:00:11:33", name="OBDII-B"))[0], 200)
+        self.assertEqual((await choose(address="", name=""))[0], 400)
+        self.assertEqual(settings.load()["adapter"]["name"], "OBDII-B", "and it doesn't undo the last one")
+        self.assertNotIn("OBDII-A", str(app.device_status("en")))
+        await choose()
+        self.assertNotIn("adapter", settings.load())
+
+    async def test_a_car_deleted_while_it_is_still_being_read_stays_deleted(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=1, interval=0, address=None))
+        elm = ELM(demo.DemoTransport())
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        garage.remember_connection(elm.vehicle, "ELM327", "CAN")
+        read, snapshot = obd_tool.read_snapshot, mock.AsyncMock()
+
+        async def reading(elm):
+            self.assertEqual((await app.api("POST", "/api/car/delete", {}, {"key": demo.DEMO_VIN}))[0], 200)
+            return await read(elm)
+        with mock.patch.object(obd_tool, "read_snapshot", reading):
+            await app.session(elm, app.args)
+        self.assertEqual(garage.summaries(), [])
+
+    async def test_the_explorer_map_is_sent_only_when_asked_for(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        self.assertEqual((app.state("en")["explorer"], (await app.api("GET", "/api/explorer", {"lang": "en"}, {}))), (None, (200, None)))
+        app.explorer = {"time": "2026-01-01T00:00:00", "compared": "2025-12-31T00:00:00", "modules": [{"header": "7E8", "request": "7E0", "name": "Engine", "items": [
+            {"request": "22F187", "names": [], "state": "answered", "text": "AB", "raw": "41 42", "changed": False, "before": "41 42", "missed": True}]}]}
+        self.assertEqual(app.state("en")["explorer"], "2026-01-01T00:00:00/2025-12-31T00:00:00/None")
+        status, found = await app.api("GET", "/api/explorer", {"lang": "en"}, {})
+        self.assertEqual((status, found["compared"], found["modules"][0]["items"][0]["missed"]), (200, "2025-12-31T00:00:00", True))
+        self.assertIn("no answer this time", car_explorer.report(app.explorer))
+
+    async def test_the_explorer_shows_how_far_it_is(self):
+        for deep in (False, True):
+            steps = []
+            await car_explorer.explore(ELM(ExplorerCar()), "Kia", 2017, deep=deep, say=lambda text: steps.append(None), on_progress=lambda done, total: steps.append((done, total)))
+            parts, part = [], []
+            for step in steps:
+                if step is None:
+                    parts, part = parts + [part], []
+                else:
+                    part.append(step)
+            for part in filter(None, parts):
+                self.assertEqual(part[-1][0], part[-1][1], "each part ends full, so the next line starts fresh")
+                self.assertEqual([done for done, _ in part], sorted(done for done, _ in part))
+            self.assertGreater(sum(map(len, parts)), 100)
+
+    def test_progress_takes_the_place_of_the_last_line(self):
+        job = obd_tool.Job(1, "scan", {}, "en")
+        with contextlib.redirect_stdout(job):
+            print("Asking ...")
+            for done in (1, 2, 3):
+                obd_tool.show_progress(done, 3)
+            print("Done")
+        self.assertEqual(job.output, "Asking ...\n  3 of 3 ...\nDone\n")
+
+    async def test_a_copy_opens_with_the_fault_it_was_saved_for(self):
+        recorder = car_copy.CarRecorder()
+        for reply in [["7E8 02 43 00"]] * 20 + [["7E8 04 43 01 03 01"]] * 2:
+            recorder.record("03", reply)
+        for rpm in ("0B", "0C", "0D"):
+            recorder.record("010C", [f"7E8 04 41 0C {rpm} 00"])
+        playing = car_copy.CopyTransport({"replies": recorder.as_data()})
+        self.assertIn(["7E8 04 43 01 03 01"], [await playing.send("03") for _ in range(2)])
+        self.assertEqual([(await playing.send("010C"))[0][13:15] for _ in range(4)], ["0B", "0C", "0D", "0B"], "live values still play from the start")
+
+    async def test_commands_on_a_copy_leave_the_real_car_alone(self):
+        elm = ELM(demo.DemoTransport())
+        elm.demo, elm.vehicle = True, {"VIN": {"7E8": "KNAAA000AHT000000"}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            await obd_tool.run_codes(elm, None)
+        self.assertFalse(garage.CARS_DIR.exists())
+
+    async def test_reports_name_the_copy_and_software_changes(self):
+        snapshot = {**NewFeatureTests.SNAPSHOT, "vehicle": {"VIN": {"7E8": "AAAAAAAAAHA000000"}, "Calibration ID": {"7E8": "NEW"}}}
+        previous = {"ecu_history": [{"time": "2026-01-01T10:00:00", "ids": {"7E8": {"Calibration ID": "OLD"}}}]}
+        report = obd_tool.car_check_report(snapshot, {}, "en", previous, {"saved": "2026-11-05T10:20:30"})
+        self.assertIn("Computer software changed", report)
+        self.assertIn("From a car copy saved on 2026-11-05 10:20", report)
+        self.assertNotIn("car copy", obd_tool.car_check_report(snapshot, {}, "en"))
+
+    async def test_long_reads_need_a_charged_battery(self):
+        elm = ELM(FakeTransport({"0142": ["7E8 04 41 42 2C 88"], "ATRV": ["11.4V"]}))
+        elm.vehicle, elm.explorer = {}, {"modules": [{"items": []}]}
+        for command in (obd_tool.run_identity_items, obd_tool.run_explore, obd_tool.run_explore_again):
+            with self.assertRaisesRegex(OBDError, "Battery is at 11.4 V"):
+                await command(elm, None)
+
+    async def test_closing_the_window_lets_a_clear_finish(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=True, samples=None, interval=0, address=None))
+        job = app.new_job("clear", {}, "en")
+        job.status = "running"
+        asyncio.get_running_loop().call_later(0.2, setattr, job, "status", "done")
+        await asyncio.wait_for(app.before_closing(), 2)
+        self.assertEqual(job.status, "done", "it waited")
+        job.status = "running"
+        with mock.patch.object(obd_tool, "CLEAR_WAIT_SECONDS", 0.1):
+            began = time.monotonic()
+            await asyncio.wait_for(app.before_closing(), 2)
+            self.assertGreaterEqual(time.monotonic() - began, 0.09)
+
+    def test_a_silent_computer_does_not_make_its_fault_gone(self):
+        reading = lambda codes, modules: {"time": "2026-01-01T10:00:00", "codes": codes, "modules": modules, "where": {code: "7E8" for code in codes}}
+        faults = lambda *readings: garage.fault_history({"history": list(readings), "status": {"active_codes": readings[-1]["codes"]}})[0]
+        both = ["7E8", "7E9"]
+        silent_last = faults(reading(["P0301"], both), reading(["P0301"], both), reading([], ["7E9"]))
+        self.assertEqual((silent_last["present"], silent_last["pattern"]), (True, "stays"))
+        silent_between = faults(reading(["P0301"], both), reading([], ["7E9"]), reading(["P0301"], both))
+        self.assertEqual(silent_between["pattern"], "stays")
+        self.assertEqual(faults(reading(["P0301"], both), reading([], both))["pattern"], "gone")
+
+    def test_a_clear_is_noticed_from_a_counter_at_its_end(self):
+        self.assertEqual([obd_tool.counted(value) for value in ("255+", "65535+", 12, None, "Not reported")], [255, 65535, 12, None, None])
+        reading = lambda day, codes, km: {"time": f"2026-01-0{day}T10:00:00", "codes": codes, "stored": codes, "modules": ["7E8"], "where": {code: "7E8" for code in codes}, "since_clear": {"km": km, "warm_ups": None}}
+        history = [reading(1, ["P0301"], 65535), reading(2, [], None), reading(3, [], 12), reading(4, ["P0301"], 40)]
+        self.assertTrue(garage.fault_followup({"history": history})[0]["returned"]["after_clear"], "one reading without the counter doesn't hide the clear")
+
+    def test_one_strong_start_counts_once(self):
+        stats = car_analysis.DriveStats()
+        for second, speed in enumerate((0, 11, 20, 31, 40, 51, 55, 56, 56, 67, 68)):
+            stats.update({0x0D: speed}, {0x0D: second}, second)
+        self.assertEqual(stats.hard_accelerations, 2, "0 to 51 is one, and 56 to 67 after a rest is another")
+
+    def test_the_second_bank_is_judged_too(self):
+        stats, values = car_analysis.DriveStats(), {0x0C: 800, 0x0D: 0, 0x05: 90, 0x03: "Closed loop", 0x06: 1.0, 0x07: 2.0, 0x08: 9.0, 0x09: 22.0}
+        for second in range(30):
+            stats.update(values, {pid: second for pid in values}, second)
+        self.assertEqual(car_analysis.check_mixture(stats)["state"], "bad")
+        self.assertEqual(stats.averages()["trim_idle"], 3.0, "visits are still compared by bank 1")
+
+    def test_only_a_recent_fill_up_is_called_recent(self):
+        snapshot = {"codes": {"Stored": {}, "Pending": {"7E8": ["P0455"]}}}
+        stats = car_analysis.DriveStats()
+        stats.fuel_at_start = 60
+        self.assertNotIn("recently", car_analysis.check_fuel_cap(stats, {}, snapshot, {"fuel": [12, 62, 61, 60]})["text"])
+        self.assertIn("recently", car_analysis.check_fuel_cap(stats, {}, snapshot, {"fuel": [80, 12]})["text"])
+
+    async def test_an_older_style_list_that_was_cut_off_is_asked_for_again(self):
+        whole = ["7CE 10 08 58 02 C1 55 60 01", "7CE 21 23 60 00 00 00 00 00"]
+        replies = {"7C6:1902AF": ["7CE 03 7F 19 11"], "7C6:1800FF00": Sequence([whole[:1], whole])}
+        module = (await car_modules.scan_modules(ELM(AddressedTransport(replies)), ["7C6"]))[0]
+        self.assertEqual((module["complete"], len(module["codes"])), (True, 2))
+
+    async def test_an_older_style_list_that_was_cut_off_says_so(self):
+        elm = ELM(AddressedTransport({"7C6:1902AF": ["7CE 03 7F 19 11"], "7C6:1800FF00": ["7CE 10 0E 58 04 C1 55 60 01"]}))
+        module = (await car_modules.scan_modules(elm, ["7C6"]))[0]
+        self.assertFalse(module["complete"])
+        self.assertIn("cut off", car_modules.format_scan([module], obd_tool.describe_dtc))
+
+    async def test_a_refusal_does_not_replace_a_mapped_value(self):
+        elm = ELM(FakeTransport({"22F187": ["7E8 03 7F 22 22"]}))
+        last = {"time": "2026-01-01T10:00:00", "modules": [{"header": "7E8", "items": [{"request": "22F187", "names": [], "state": "answered", "text": "AB", "raw": "41 42"}]}]}
+        item = (await car_explorer.read_again(elm, last))["modules"][0]["items"][0]
+        self.assertEqual((item["state"], item["raw"], item["missed"]), ("answered", "41 42", True))
+
+    async def test_moments_belong_to_their_car_and_list_every_reason(self):
+        app = obd_tool.DashboardApp(SimpleNamespace(demo=False, samples=None, interval=0, address=None))
+        app.snapshot = {"codes": {"Stored": {"7E8": []}, "Pending": {"7E8": []}}, "test_results": [], "vehicle": {}}
+        app.reader = SimpleNamespace(values={0x0C: 800.0}, read_at={})
+        app.previous = {"sessions": [{"checks": ["Fuel mixture"]}]}
+        app.watch_moment(SimpleNamespace(demo=False))
+        self.assertIn("Fuel mixture", app.known_trouble, "a problem from the last visit isn't news")
+        for code in ("P0300", "P0301"):
+            app.snapshot["codes"]["Stored"]["7E8"].append(code)
+            app.watch_moment(SimpleNamespace(demo=False))
+        self.assertEqual(app.moment["reason"], ["P0300", "P0301"])
+
+    async def test_the_terminal_log_leaves_held_values_blank(self):
+        elm = ELM(demo.DemoTransport())
+        await elm.setup()
+        with contextlib.redirect_stdout(io.StringIO()):
+            await obd_tool.run_log(elm, SimpleNamespace(samples=3, interval=0))
+        rows = [row.split(",") for row in next(obd_tool.LOG_DIR.glob("*.csv")).read_text(encoding="utf-8-sig").splitlines()[1:]]
+        self.assertNotIn("", rows[0][1:5])
+        self.assertIn("", rows[1], "only what was read again is written again")
+
+
+class SelfTestGuideTests(unittest.TestCase):
+    def notes(self, name, diesel=False, counters=None, **values):
+        pids = {"fuel": 0x2F, "outside": 0x46, "coolant": 0x05}
+        return [text.format(**filled) for text, filled in car_selftests.guide(name, diesel, {pids[key]: value for key, value in values.items()}, counters)["notes"]]
+
+    def test_every_self_test_has_a_guide(self):
+        for diesel, names in ((False, obd_tool.SPARK_MONITORS), (True, obd_tool.DIESEL_MONITORS)):
+            for name in filter(None, names):
+                if name != "A/C refrigerant":
+                    self.assertNotEqual(car_selftests.guide(name, diesel, {})["needs"], car_selftests.ALWAYS_CHECKED, name)
+        for name in obd_tool.COMMON_MONITORS:
+            self.assertEqual(car_selftests.guide(name, True, {})["needs"], car_selftests.ALWAYS_CHECKED, name)
+        self.assertNotEqual(car_selftests.guide("EGR or VVT", True, {})["needs"], car_selftests.guide("EGR or VVT", False, {})["needs"])
+
+    def test_the_engine_type_is_told_by_its_self_tests(self):
+        self.assertTrue(car_selftests.is_diesel([("Misfire", True), ("Particulate filter", False)]))
+        self.assertFalse(car_selftests.is_diesel([("Misfire", True), ("EGR or VVT", False), ("Catalyst", False)]))
+
+    def test_what_stands_in_the_way_now(self):
+        self.assertEqual(self.notes("Evaporative system", fuel=50, outside=20, coolant=20), [])
+        self.assertEqual(self.notes("Evaporative system", fuel=15.0, outside=35), [])
+        self.assertEqual(self.notes("Evaporative system", fuel=8.2), ["The tank is 8% full now. Most cars need it between 15 and 85% for this test."])
+        self.assertEqual(len(self.notes("Evaporative system", fuel=90, outside=41)), 2)
+        self.assertEqual(self.notes("Catalyst", coolant=40), ["The engine still has to warm up."])
+        self.assertEqual(self.notes("Catalyst", coolant=90, fuel=5), [])
+        self.assertEqual(self.notes("Catalyst", coolant="Not reported"), [])
+
+    def test_the_cars_own_history_with_a_test(self):
+        counters = {"7E8": {"starts": 900, "drives": 400, "tests": [
+            {"name": "Catalyst, bank {bank}", "bank": 1, "finished": 30, "chances": 400}, {"name": "Catalyst, bank {bank}", "bank": 2, "finished": 12, "chances": 400},
+            {"name": "Particulate filter", "bank": 0, "finished": 0, "chances": 400}, {"name": "Boost pressure", "bank": 0, "finished": 0, "chances": 3}]}}
+        self.assertIn("finished 42 times", self.notes("Catalyst", counters=counters)[0])
+        self.assertIn("never finished", self.notes("Particulate filter", True, counters)[0])
+        self.assertEqual(self.notes("Boost pressure", True, counters), [], "three chances are too few to say anything")
+        self.assertEqual(self.notes("Evaporative system", counters=counters), [])
+
+    def test_the_page_gets_guides_only_for_unfinished_tests(self):
+        snapshot = {"monitors": {"7E8": {"mil": False, "count": 0, "tests": [["Misfire", True], ["Evaporative system", False]]}, "7E9": {"mil": False, "count": 0, "tests": []}}}
+        shown = obd_tool.page_monitors(snapshot, {0x2F: 8.0}, "ar")
+        self.assertEqual(list(shown["7E8"]["guides"]), [i18n.ARABIC["Evaporative system"]])
+        self.assertIn("8%", shown["7E8"]["guides"][i18n.ARABIC["Evaporative system"]]["notes"][0])
+        self.assertEqual((shown["7E9"]["guides"], shown["7E8"]["diesel"]), ({}, False))
+
+
+class UseCounterTests(unittest.IsolatedAsyncioTestCase):
+    """What the engine computer counts over the car's life (service 09, items 08 and 0B)."""
+
+    GASOLINE = ["7E8 10 2B 49 08 14 03 E8 4E", "7E8 21 20 04 00 03 E8 00 00", "7E8 22 00 00 04 10 03 E8 00", "7E8 23 00 00 00 13 88 03 E7",
+                "7E8 24 00 00 00 00 01 90 00", "7E8 25 C8 05 00 03 E8 00 00", "7E8 26 00 00 AA AA AA AA AA"]
+
+    def check(self, counters, year=2017, now=2027):
+        snapshot = {"vehicle": {}, "monitors": {}, "codes": {}, "use_counters": {"7E8": counters}}
+        return {item["id"]: item for item in car_analysis.used_car_check(snapshot, {}, year, now)}
+
+    async def test_a_gasoline_car_with_twenty_counters(self):
+        elm = ELM(FakeTransport({"0908": self.GASOLINE}))
+        found = (await obd_tool.read_use_counters(elm))["7E8"]
+        self.assertEqual((found["drives"], found["starts"]), (1000, 20000))
+        self.assertEqual([(test["name"], test["bank"], test["finished"], test["chances"]) for test in found["tests"]],
+                         [("Catalyst, bank {bank}", 1, 1024, 1000), ("Front oxygen sensor, bank {bank}", 1, 1040, 1000), ("EGR or VVT", 0, 5000, 999),
+                          ("Evaporative system", 0, 400, 200), ("Rear oxygen sensor, bank {bank}", 1, 1280, 1000)], "bank 2 and secondary air aren't fitted")
+        self.assertEqual(obd_tool.page_use_counters({"7E8": found}, "ar")[0]["tests"][0]["name"], "المحفّز، البنك 1")
+
+    async def test_a_diesel_answers_the_other_item(self):
+        elm = ELM(FakeTransport({"090B": ["7E8 10 17 49 0B 0A 00 64 03", "7E8 21 E8 00 0A 00 64 00", "7E8 22 00 00 64 00 00 00 00", "7E8 23 00 00 00 64 00 00 00"]}))
+        found = (await obd_tool.read_use_counters(elm))["7E8"]
+        self.assertEqual((found["drives"], found["starts"]), (100, 1000))
+        self.assertEqual([(test["name"], test["finished"], test["chances"]) for test in found["tests"]],
+                         [("NMHC catalyst", 10, 100), ("NOx aftertreatment", 0, 100), ("Particulate filter", 0, 100)])
+        never = self.check(found)["never_finished"]
+        self.assertEqual(never["state"], "warn")
+        self.assertIn("Particulate filter", obd_tool.translated_findings([never], "en")[0]["text"])
+        self.assertNotIn("NMHC", obd_tool.translated_findings([never], "en")[0]["text"], "this one has finished")
+
+    async def test_a_car_without_counters_or_a_cut_off_reply_shows_nothing(self):
+        self.assertEqual(await obd_tool.read_use_counters(ELM(FakeTransport({}))), {})
+        self.assertEqual(await obd_tool.read_use_counters(ELM(FakeTransport({"0908": self.GASOLINE[:4]}))), {})
+        self.assertIsNone(obd_tool.decode_use_counters(car_reply(bytes([0x49, 0x08])), 0x08))
+        self.assertIsNone(obd_tool.decode_use_counters(car_reply(bytes([0x49, 0x08, 0x00])), 0x08))
+        self.assertNotIn("starts", self.check({"drives": 0, "starts": 0, "tests": []}))
+
+    async def test_extra_counters_from_newer_cars_are_left_out(self):
+        payload = car_reply(bytes([0x49, 0x08, 28]) + bytes([0, 9] * 28))
+        self.assertEqual(len(obd_tool.decode_use_counters(payload, 0x08)["tests"]), 9)
+
+    def test_starts_are_judged_against_the_cars_age(self):
+        starts = lambda count, **more: self.check({"drives": 10, "starts": count, "tests": []}, **more)["starts"]
+        self.assertEqual((starts(519)["state"], starts(521)["state"]), ("warn", "good"), "one a week for ten years is 520")
+        self.assertEqual(starts(7300)["values"]["daily"], "2.0")
+        self.assertEqual(starts(30, year=2026)["state"], "good", "a nearly new car has few starts")
+        self.assertEqual(starts(30, year=None)["state"], "unknown")
+
+    def test_a_count_that_went_down_is_pointed_out(self):
+        counters = lambda count: {"use_counters": {"7E8": {"drives": 10, "starts": count, "tests": []}}, "last_reading": "2026-11-14T10:00:00"}
+        found = car_analysis.check_start_counter(counters(12), counters(20000))
+        self.assertEqual((found["values"]["before"], found["values"]["now"], found["values"]["date"]), (20000, 12, "2026-11-14"))
+        self.assertIsNone(car_analysis.check_start_counter(counters(20005), counters(20000)))
+        self.assertIsNone(car_analysis.check_start_counter(counters(3), counters(65500)), "the counter starts over at 65535")
+        for missing in ({}, {"use_counters": {}}):
+            self.assertIsNone(car_analysis.check_start_counter(missing, counters(5)))
+            self.assertIsNone(car_analysis.check_start_counter(counters(5), missing))
+
+    async def test_counters_reach_the_report_the_page_and_the_saved_car(self):
+        elm = ELM(demo.DemoTransport())
+        await elm.setup()
+        snapshot = await obd_tool.read_snapshot(elm)
+        self.assertIn("Engine starts counted: 6412", obd_tool.format_report(snapshot))
+        reader = obd_tool.LiveReader(elm, snapshot["values"], snapshot["values"], "14.0V")
+        state = obd_tool.dashboard_state(snapshot, reader, lang="en")
+        self.assertEqual((state["use_counters"][0]["starts"], state["use_counters"][0]["tests"][0]["name"]), (6412, "Catalyst, bank 1"))
+        self.assertIn({"label": "Engine starts counted", "text": "6412"}, state["ecus"][0]["rows"])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(garage, "CARS_DIR", Path(folder)):
+            obd_tool.remember_snapshot(elm, snapshot)
+            earlier = obd_tool.earlier_visits(garage.load_car(demo.DEMO_VIN))
+        self.assertEqual(earlier["use_counters"]["7E8"]["starts"], 6412)
 
 
 class EcuToolTests(unittest.IsolatedAsyncioTestCase):
@@ -2820,6 +4490,9 @@ class ExplorerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("22BC03", known["770"])
         self.assertTrue(any(request.startswith("21") for request in known["7E0"]))
         self.assertEqual(car_explorer.known_items(None), {})
+        with mock.patch.object(car_modules, "local_profile_files", return_value={}) as asked:
+            car_explorer.known_items("Land Rover")
+        self.assertIn("Land-Rover-Defender", [call.args[0] for call in asked.call_args_list], "a maker with two words is found too")
         self.assertTrue(all(request[:2] in car_modules.READ_ONLY_SERVICES for items in known.values() for request in items))
 
     def test_replies_are_described(self):
@@ -2982,6 +4655,36 @@ class RobustnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply, bytes.fromhex("7F22"))
         self.assertIsNone(car_modules.refusal_reason(reply))
 
+    async def test_a_clear_updates_the_saved_car(self):
+        class Cleared(demo.DemoTransport):
+            done = False
+
+            def reply(self, command):
+                if command == "04":
+                    self.done = True
+                    return ["7E8 01 44"]
+                if command.startswith("010C"):
+                    return demo.frames("7E8", [0x41, 0x0C, 0, 0])
+                if command == "03" and self.done:
+                    return demo.frames("7E8", [0x43, 0x00]) + demo.frames("7E9", [0x43, 0x00])
+                if command == "0101" and self.done:
+                    return demo.frames("7E8", [0x41, 0x01, 0x00, 0x07, 0xE5, 0xE5])
+                return super().reply(command)
+
+        self.app.args.demo = False
+        elm = ELM(Cleared())
+        await elm.setup()
+        elm.vehicle = await obd_tool.read_identity(elm)
+        snapshot = await obd_tool.read_snapshot(elm)
+        obd_tool.remember_snapshot(elm, snapshot)
+        self.assertEqual((garage.summaries()[0]["light"], garage.summaries()[0]["codes"]), (True, ["P0171"]))
+        self.app.snapshot, self.app.elm = snapshot, elm
+        self.app.reader = obd_tool.LiveReader(elm, snapshot["values"], snapshot["values"], "14.0V")
+        self.app.submit("clear", {"answer": "CLEAR"}, "en")
+        await self.app.run_waiting_jobs(elm)
+        self.assertEqual((garage.summaries()[0]["light"], garage.summaries()[0]["codes"]), (False, []))
+        self.assertEqual(len(garage.load_car(demo.DEMO_VIN)["history"]), 2, "the follow-up needs a reading from after the clear")
+
     async def test_clear_stays_done_when_the_car_goes_quiet_afterwards(self):
         elm = ELM(demo.DemoTransport())
         elm.demo = True
@@ -3017,7 +4720,7 @@ class RobustnessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_recording_keeps_earlier_files_and_starts_with_new_readings_only(self):
         now = time.monotonic()
-        self.app.elm = object()
+        self.app.elm = SimpleNamespace(vehicle=None, demo=True)
         self.app.reader = SimpleNamespace(values={0x0C: 800.0, 0x0D: 0}, read_at={0x0C: now, 0x0D: now})
         fixed = mock.Mock(wraps=obd_tool.datetime)
         fixed.now.return_value = obd_tool.datetime(2026, 1, 1, 12, 0, 0)
@@ -3038,9 +4741,9 @@ class RobustnessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_freeze_frame_goes_when_the_stored_code_goes(self):
         self.app.snapshot = {"monitors": {}, "codes": {"Stored": {"7E8": ["P0171"]}, "Pending": {}, "Permanent": {}}, "supported": set(),
-                             "this_drive": None, "freeze": {"code": "P0171", "values": []}, "vehicle": {}}
-        elm = SimpleNamespace(demo=True, vehicle=None,
-                              request_all=mock.AsyncMock(side_effect=[{}, {"7E8": bytes.fromhex("4300")}, {}, {}]))
+                             "this_drive": None, "freeze": {"code": "P0171", "values": []}, "vehicle": {}, "values": {}}
+        elm = ELM(None)
+        elm.demo, elm.request_all = True, mock.AsyncMock(side_effect=[{}, {"7E8": bytes.fromhex("4300")}, {}, {}])
         with mock.patch.object(obd_tool, "remember_snapshot"):
             await self.app.refresh_status(elm)
         self.assertIsNone(self.app.snapshot["freeze"])

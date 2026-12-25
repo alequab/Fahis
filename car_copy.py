@@ -10,6 +10,7 @@ import re
 from collections import deque
 from datetime import datetime
 
+import car_address
 from demo import frames
 from paths import DATA_HOME
 
@@ -19,10 +20,16 @@ COPY_VERSION = 1
 COPY_NAME = re.compile(r"car_\d{8}_\d{6}(_\d+)?\.json")
 MAX_COPY_BYTES = 30 * 1024 * 1024
 REPLIES_KEPT = 300
-DEFAULT_HEADER = "7DF"
+LAST_REPLIES = 3
+DEFAULT_HEADER = car_address.ASK_EVERYONE
 KEPT_ADAPTER_COMMANDS = ("ATZ", "ATDPN", "AT@1", "ATRV")
 CHANGING_SERVICES = ("04", "14", "2E", "2F", "31", "34", "3B", "3D")
 REPLAY_DELAY_SECONDS = 0.04
+
+
+def asked_header(command):
+    """Who an ATSH command makes the next requests go to. Asking everyone is the same thing with long addresses as with short ones."""
+    return DEFAULT_HEADER if command[4:] == car_address.ASK_EVERYONE_LONG else command[4:]
 
 
 def reply_key(header, command):
@@ -31,6 +38,12 @@ def reply_key(header, command):
     if re.fullmatch(r"01[0-9A-F]{3}", command):
         command = command[:4]
     return f"{header}|{command}"
+
+
+def is_live(key):
+    """Whether a reply is a live value, which plays from the start. Anything else, such as fault codes, is shown as it was when saved."""
+    command = key.partition("|")[2]
+    return re.fullmatch(r"01([0-9A-F]{2})+", command) is not None and command not in ("0101", "0141") or command == "ATRV"
 
 
 class CarRecorder:
@@ -45,7 +58,7 @@ class CarRecorder:
         if command == "ATZ":
             self.header = DEFAULT_HEADER
         if command.startswith("ATSH"):
-            self.header = command[4:]
+            self.header = asked_header(command)
             return
         if lines is None or command.startswith(CHANGING_SERVICES):
             return
@@ -69,6 +82,8 @@ class CopyTransport:
         kept = self.replies.get(key)
         if not kept:
             return None
+        if not is_live(key):
+            kept = kept[-LAST_REPLIES:]
         turn = self.turns.get(key, 0)
         self.turns[key] = turn + 1
         return kept[turn % len(kept)]
@@ -77,12 +92,9 @@ class CopyTransport:
         """Return {module: value bytes} for one value, from its single-frame replies."""
         found = {}
         for line in self.next_reply(reply_key(self.header, f"01{pid:02X}")) or []:
-            parts = line.split()
-            if len(parts) < 2 or not re.fullmatch(r"[0-9A-Fa-f]{3}", parts[0]) or not all(re.fullmatch(r"[0-9A-Fa-f]{2}", b) for b in parts[1:]):
-                continue
-            data = bytes.fromhex("".join(parts[1:]))
-            if data[0] >> 4 == 0 and data[1:3] == bytes([0x41, pid]):
-                found[parts[0]] = data[3:1 + data[0]]
+            frame = car_address.read_line(line.strip().upper())
+            if frame and frame[1][0] >> 4 == 0 and frame[1][1:3] == bytes([0x41, pid]):
+                found[frame[0]] = frame[1][3:1 + frame[1][0]]
         return found
 
     def grouped_reply(self, command):
@@ -99,7 +111,7 @@ class CopyTransport:
         if command == "ATZ":
             self.header = DEFAULT_HEADER
         if command.startswith("ATSH"):
-            self.header = command[4:]
+            self.header = asked_header(command)
             return ["OK"]
         if command.startswith(CHANGING_SERVICES):
             return ["NO DATA"]

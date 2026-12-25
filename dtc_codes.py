@@ -1,11 +1,13 @@
 """Fault code names and descriptions: a friendly table of common codes, then the full OBDex list."""
 import gzip
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
 GENERIC_CODES_FILE = Path(__file__).parent / "data" / "dtc_generic.json"
 DETAILS_FILE = Path(__file__).parent / "data" / "dtc_details.json.gz"
+DETAILS_ARABIC_FILE = Path(__file__).parent / "data" / "dtc_details_ar.json"
 OEM_CODES_FILE = Path(__file__).parent / "data" / "dtc_oem.json"
 PLANS_FILE = Path(__file__).parent / "data" / "repair_plans.json"
 PLANS_ARABIC_FILE = Path(__file__).parent / "data" / "repair_plans_ar.json"
@@ -25,12 +27,20 @@ VIN_MAKERS = {
     "WDB": "Mercedes", "WDD": "Mercedes", "WDC": "Mercedes", "4JG": "Mercedes", "W1K": "Mercedes", "SAJ": "Jaguar",
     "1J4": "Jeep", "1J8": "Jeep", "1C4": "Jeep", "1B3": "Dodge", "1D3": "Dodge", "2B3": "Dodge", "3D3": "Dodge",
     "1C3": "Chrysler", "2C3": "Chrysler",
+    "KMH": "Hyundai", "KM8": "Hyundai", "5NM": "Hyundai", "5NP": "Hyundai", "MAL": "Hyundai", "NLH": "Hyundai", "TMA": "Hyundai", "KMT": "Genesis",
+    "5XX": "Kia", "MZB": "Kia", "LJD": "Kia", "VF1": "Renault", "MEE": "Renault", "UU1": "Dacia", "VF3": "Peugeot", "VR3": "Peugeot", "VF7": "Citroen", "VR7": "Citroen",
+    "W0L": "Opel", "W0V": "Opel", "TMB": "Skoda", "VSS": "Seat", "YV1": "Volvo", "YV4": "Volvo", "SAL": "Land Rover", "WP0": "Porsche", "WP1": "Porsche",
+    "ZFA": "Fiat", "ZAR": "Alfa Romeo", "WMW": "MINI", "WMZ": "MINI", "WME": "Smart", "5YJ": "Tesla", "7SA": "Tesla", "LRW": "Tesla", "XP7": "Tesla",
+    "1G6": "Cadillac", "1GY": "Cadillac", "1G4": "Buick", "5GA": "Buick", "1LN": "Lincoln", "2LM": "Lincoln", "5LM": "Lincoln",
+    "LSJ": "MG", "SDP": "MG", "MZ7": "MG", "LB3": "Geely", "LVV": "Chery", "LVU": "Chery", "LVT": "Chery", "LS4": "Changan", "LS5": "Changan", "LGW": "GWM",
+    "LGX": "BYD", "LC0": "BYD", "LMG": "GAC", "KPB": "SsangYong", "KPT": "SsangYong", "JAC": "Isuzu", "MPA": "Isuzu", "MP1": "Isuzu",
+    "JDA": "Daihatsu", "JD1": "Daihatsu", "JD2": "Daihatsu",
 }
 _car_make = None
 
 
 def make_from_vin(vin):
-    """Return the maker named by a VIN, or None if it isn't one Fahis has a code list for."""
+    """Return the maker named by a VIN, or None if it isn't a common one. Fahis has its own code lists for only some of them."""
     vin = (vin or "").upper()
     return VIN_MAKERS.get(vin[:3]) or VIN_MAKERS.get(vin[:2])
 
@@ -94,9 +104,60 @@ def all_details():
     return json.loads(gzip.decompress(DETAILS_FILE.read_bytes()))
 
 
-def dtc_details(code):
-    """Return the causes, symptoms and description for a generic code, in English, or None."""
-    return all_details().get(code)
+SAME_LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ـ": None, **{chr(mark): None for mark in range(0x064B, 0x0653)},
+                              **{chr(0x0660 + digit): str(digit) for digit in range(10)}})
+SAME_WORDS = {"oxygen": ("o2",), "lambda": ("o2",), "alternator": ("generator",), "dpf": ("particulate filter",), "catalytic": ("catalyst",),
+              "converter": ("catalyst",), "maf": ("air flow",), "map": ("manifold absolute pressure",), "gearbox": ("transmission",)}
+SHORT_WORD = 3
+
+
+def plain(text):
+    """Text as people type it in a search: no capitals, and Arabic without vowel marks or differences between hamzas."""
+    return text.lower().translate(SAME_LETTERS)
+
+
+@lru_cache(maxsize=1)
+def search_texts():
+    return {code: plain(" ".join((title, DTC_DESCRIPTIONS.get(code, ""), DTC_DESCRIPTIONS_AR.get(code, "")))) for code, title in generic_codes().items()}
+
+
+def word_test(word):
+    """Return a test of (code, text) for one typed word: the start of a code, or a word in its description."""
+    if re.fullmatch(r"[pcbu][0-3][0-9a-f]{1,3}", word):
+        return lambda code, text: code.lower().startswith(word)
+    if re.fullmatch(r"[0-3][0-9a-f]{3}", word):
+        return lambda code, text: code[1:].lower() == word
+    if not word.isascii():
+        return lambda code, text: word in text
+    wanted = "|".join(rf"{re.escape(option)}\b" if len(option) <= SHORT_WORD else re.escape(option) for option in (word, *SAME_WORDS.get(word, ())))
+    found = re.compile(rf"\b(?:{wanted})")
+    return lambda code, text: found.search(text)
+
+
+def search_codes(text):
+    """Find codes whose description holds every typed word, with the commonest codes first."""
+    tests = [word_test(word) for word in re.findall(r"[^\W_]+", plain(text))]
+    if not tests:
+        return []
+    texts = {**{code: plain(meaning) for code, meaning in oem_codes().get(_car_make, {}).items()}, **search_texts()}
+    return sorted((code for code, described in texts.items() if all(test(code, described) for test in tests)), key=lambda code: (code not in DTC_DESCRIPTIONS, code))
+
+
+@lru_cache(maxsize=1)
+def _details_arabic():
+    return json.loads(DETAILS_ARABIC_FILE.read_text(encoding="utf-8"))
+
+
+def dtc_details(code, lang="en"):
+    """Return the causes, symptoms and description for a generic code, or None.
+
+    In Arabic, a code's causes and symptoms are translated all together or not at all, so no list mixes two languages.
+    """
+    details = all_details().get(code)
+    words = _details_arabic() if lang == "ar" and details else {}
+    if not words or any(text not in words for text in [cause["text"] for cause in details["causes"]] + details["symptoms"]):
+        return details
+    return {**details, "causes": [{**cause, "text": words[cause["text"]]} for cause in details["causes"]], "symptoms": [words[text] for text in details["symptoms"]]}
 
 
 def lookup_dtc(code, lang="en"):
@@ -173,9 +234,9 @@ DTC_DESCRIPTIONS_AR = {
     "P0455": "تسرب كبير في نظام تبخر الوقود (افحص غطاء الوقود)",
     "P0456": "تسرب صغير جدًا في نظام تبخر الوقود",
     "P0500": "مشكلة في حساس سرعة السيارة",
-    "P0505": "مشكلة في نظام التحكم بالسرعة الخاملة",
-    "P0506": "السرعة الخاملة أقل من المتوقع",
-    "P0507": "السرعة الخاملة أعلى من المتوقع",
+    "P0505": "مشكلة في نظام التحكم بسرعة الخمول",
+    "P0506": "سرعة الخمول أقل من المتوقع",
+    "P0507": "سرعة الخمول أعلى من المتوقع",
     "P0562": "جهد النظام منخفض جدًا",
     "P0563": "جهد النظام مرتفع جدًا",
     "P0600": "مشكلة في وصلة الاتصال التسلسلي",

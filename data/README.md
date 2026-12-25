@@ -10,6 +10,13 @@ Titles, descriptions, common causes, symptoms and flags for generic fault codes,
 
 OBDex is reviewing its codes one by one, so check important diagnoses against a service manual.
 
+## dtc_details_ar.json
+
+Arabic for the common causes and symptoms in `dtc_details.json.gz`, translated for Fahis. Each English text is the key to its Arabic one, so a text shared by many codes is translated once.
+
+- **Source:** the English text of OBDex, under the same CC0 1.0 dedication
+- **Covers:** 576 texts, enough for the causes and symptoms of 1,564 codes. A code with any text missing is shown in English.
+
 ## dtc_oem.json
 
 Names of manufacturer-specific fault codes, grouped by make. Fahis uses the list for the connected car's make.

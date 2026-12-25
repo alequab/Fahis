@@ -52,7 +52,7 @@ async def serve(app, requests, replies):
 
     async def respond(line):
         reply = await answer(app, line)
-        replies.write(json.dumps(reply).encode() + b"\n")
+        replies.write(json.dumps(reply, default=str).encode() + b"\n")
         replies.flush()
 
     threading.Thread(target=read_lines, daemon=True).start()
@@ -64,5 +64,6 @@ async def serve(app, requests, replies):
             active.add(task)
             task.add_done_callback(active.discard)
     finally:
+        await app.before_closing()
         car.cancel()
         await asyncio.gather(car, return_exceptions=True)

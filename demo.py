@@ -4,6 +4,7 @@ import math
 import time
 
 DEMO_VIN = "DEMO0000000000000"
+REPLY_SECONDS = 0.03
 
 
 def live_bytes(pid, now):
@@ -62,6 +63,9 @@ DEMO_TESTS = {
 }
 
 
+DEMO_COUNTERS = [1830, 6412, 1702, 1830, 0, 0, 1745, 1830, 0, 0, 1610, 1830, 0, 0, 212, 640, 1533, 1830, 0, 0]
+
+
 DEMO_ECU = {"22F187": b"DEMO-PART-1", "22F189": b"DEMO-SW-2.0", "22F191": b"DEMO-HW-1.0", "22F195": b"DEMO-SUP-1",
             "22F197": b"Engine", "22F199": bytes.fromhex("20260115"), "22F190": DEMO_VIN.encode(), "22F100": b"DEMO PLATFORM 1.0"}
 
@@ -69,6 +73,7 @@ DEMO_ECU = {"22F187": b"DEMO-PART-1", "22F189": b"DEMO-SW-2.0", "22F191": b"DEMO
 def frames(header, payload):
     """Format a reply as CAN lines, splitting long ones as a real car does."""
     hexed = lambda data: " ".join(f"{b:02X}" for b in data)
+    header = header if len(header) == 3 else hexed(bytes.fromhex(header))
     if len(payload) <= 7:
         return [f"{header} {hexed([len(payload)] + payload)}"]
     lines = [f"{header} {hexed([0x10, len(payload)] + payload[:6])}"]
@@ -83,10 +88,10 @@ class DemoTransport:
     """Answers the same commands as a real adapter, with simulated values."""
 
     async def send(self, command, wait=5):
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(REPLY_SECONDS)
         command = command.upper()
         if command.startswith("AT"):
-            return {"ATZ": ["ELM327 demo"], "ATDPN": ["A6"], "AT@1": ["Simulated adapter"]}.get(
+            return {"ATZ": ["ELM327 demo"], "ATI": ["ELM327 demo"], "ATDPN": ["A6"], "AT@1": ["Simulated adapter"]}.get(
                 command, [f"{14.1 + 0.1 * math.sin(time.time()):.1f}V"] if command == "ATRV" else ["OK"])
         reply = self.reply(command)
         return reply if reply else ["NO DATA"]
@@ -120,6 +125,8 @@ class DemoTransport:
             return frames("7E8", [0x59, 0x02, 0xAF, 0x01, 0x71, 0x00, 0x09, 0x04, 0x55, 0x00, 0x20])
         if command == "0904":
             return frames("7E8", [0x49, 0x04, 0x01] + list(b"DEMO-CAL-0001".ljust(16, b"\x00")))
+        if command == "0908":
+            return frames("7E8", [0x49, 0x08, len(DEMO_COUNTERS)] + [byte for number in DEMO_COUNTERS for byte in number.to_bytes(2, "big")])
         if command == "0906":
             return frames("7E8", [0x49, 0x06, 0x01, 0x12, 0x34, 0xAB, 0xCD])
         if command in ("22F18A", "22F18B"):

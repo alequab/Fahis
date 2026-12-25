@@ -7,6 +7,7 @@ time. This finds which addresses answer, then which data items each one gives, u
 import json
 import time
 
+import car_address
 import car_modules
 from i18n import t
 
@@ -23,7 +24,7 @@ def known_items(make, year=None):
     if not make:
         return found
     for name in car_modules.catalog():
-        if not name.lower().startswith(make.lower()):
+        if not name.lower().startswith(make.lower().replace(" ", "-")):
             continue
         for path in car_modules.local_profile_files(name).values():
             try:
@@ -68,7 +69,7 @@ def whole_text(data):
 
 async def ask(elm, header, request):
     """Ask one module for one data item. Returns (state, text, raw) or None if it stayed silent."""
-    request_id = f"{int(header, 16) - 8:03X}"
+    request_id = car_address.request_address(header)
     reply = await elm.module_request(request_id, header, request, keep_address=True)
     if reply is None:
         return None
@@ -79,16 +80,16 @@ async def ask(elm, header, request):
 
 async def find_modules(elm, on_progress=None):
     """Ask every possible address whether a computer is there. Returns [{header, request, how}] for the ones that answered."""
-    found = []
+    found, addresses = [], car_address.every_request_address(elm.long_addresses)
     try:
-        for index, number in enumerate(car_modules.SCAN_IDS):
+        for index, address in enumerate(addresses):
             if on_progress:
-                on_progress(index + 1, len(car_modules.SCAN_IDS))
-            header = f"{number + 8:03X}"
+                on_progress(index + 1, len(addresses))
+            header = car_address.reply_address(address)
             for request in PRESENCE_REQUESTS:
                 result = await ask(elm, header, request)
                 if result is not None:
-                    found.append({"header": header, "request": f"{number:03X}", "how": request, "first": result[0]})
+                    found.append({"header": header, "request": address, "how": request, "first": result[0]})
                     break
     finally:
         await elm.restore_addressing()
@@ -97,19 +98,28 @@ async def find_modules(elm, on_progress=None):
 
 async def map_module(elm, header, known, deep=False, on_progress=None):
     """Ask one module for every data item worth trying. Returns a list of items with what each gave."""
-    plan = [(request, names) for request, names in known.get(f"{int(header, 16) - 8:03X}", {}).items()]
+    plan = [(request, names) for request, names in known.get(car_address.request_address(header), {}).items()]
     plan += [(f"22{item:04X}", [car_modules.IDENTITY_ITEMS.get(item, "")]) for item in STANDARD_ITEMS if f"22{item:04X}" not in dict(plan)]
     items = []
+    reached, total = 0, len(plan) + (sum(end - start for start, end in DEEP_RANGES) if deep else 0)
+
+    def reach(done):
+        nonlocal reached
+        reached = done
+        if on_progress:
+            on_progress(done, total)
+
     try:
         for index, (request, names) in enumerate(plan):
-            if on_progress:
-                on_progress(index + 1, len(plan))
+            reach(index + 1)
             result = await ask(elm, header, request)
             items.append(item_row(request, names, result))
         if deep and any(item["state"] == "answered" for item in items):
+            before = len(plan)
             for start, end in DEEP_RANGES:
                 silent = 0
                 for number in range(start, end):
+                    reach(before + number - start + 1)
                     request = f"22{number:04X}"
                     if any(item["request"] == request for item in items):
                         continue
@@ -122,6 +132,9 @@ async def map_module(elm, header, known, deep=False, on_progress=None):
                     silent = 0
                     if result[0] != "refused" or result[1] not in ("Value not available", "Request type not supported"):
                         items.append(item_row(request, [], result))
+                before += end - start
+        if reached < total:
+            reach(total)
     finally:
         await elm.restore_addressing()
     return items
@@ -132,16 +145,16 @@ def item_row(request, names, result):
     return {"request": request, "names": [name for name in names if name], "state": state, "text": text, "raw": raw}
 
 
-async def explore(elm, make=None, year=None, deep=False, say=print):
+async def explore(elm, make=None, year=None, deep=False, say=print, on_progress=None):
     """Find the car's computers and map what each will share. Returns {time, modules}."""
-    say(t("Step 1 of 2: asking each of {count} possible addresses whether a computer is there ...", count=len(car_modules.SCAN_IDS)))
-    modules = await find_modules(elm, on_progress=lambda done, total: None)
+    say(t("Step 1 of 2: asking each of {count} possible addresses whether a computer is there ...", count=len(car_address.every_request_address(elm.long_addresses))))
+    modules = await find_modules(elm, on_progress)
     say(t("Computers found: {count} ({list})", count=len(modules), list=", ".join(module["header"] for module in modules) or "-"))
     known = known_items(make, year)
     for module in modules:
         say(t("Step 2 of 2: reading what computer {header} will share ...", header=module["header"]))
         module["name"] = car_modules.LIKELY_MODULES.get(module["request"], "Unknown module")
-        module["items"] = await map_module(elm, module["header"], known, deep)
+        module["items"] = await map_module(elm, module["header"], known, deep, on_progress)
         answered = sum(item["state"] == "answered" for item in module["items"])
         say(t("  {answered} answered, {refused} refused, {silent} silent", answered=answered,
               refused=sum(item["state"] == "refused" for item in module["items"]),
@@ -149,16 +162,20 @@ async def explore(elm, make=None, year=None, deep=False, say=print):
     return {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "deep": deep, "modules": modules}
 
 
-async def read_again(elm, last):
+async def read_again(elm, last, on_progress=None):
     """Read again every item that answered before, and mark which changed. Returns a new map."""
     modules = []
+    asked, total = 0, sum(item["state"] == "answered" for module in last.get("modules", []) for item in module.get("items", []))
     for module in last.get("modules", []):
         before = {item["request"]: item for item in module.get("items", []) if item["state"] == "answered"}
         items = []
         try:
             for request, item in before.items():
+                asked += 1
+                if on_progress:
+                    on_progress(asked, total)
                 result = await ask(elm, module["header"], request)
-                if result is None:
+                if result is None or result[0] == "refused":
                     items.append({**item, "changed": False, "before": item["raw"], "missed": True})
                     continue
                 row = item_row(request, item["names"], result)
@@ -181,7 +198,8 @@ def report(found, lang=None):
                 continue
             label = f"{item['request']}  " + (", ".join(item["names"][:3]) if item["names"] else "")
             value = item["text"] if item["state"] != "refused" else t(item["text"], lang)
-            changed = f"  [{t('changed', lang)}: {item['before']} -> {item['raw']}]" if item.get("changed") else ""
+            changed = f"  [{t('changed', lang)}: {item['before']} -> {item['raw']}]" if item.get("changed") else \
+                f"  [{t('no answer this time, so this is from the last read', lang)}]" if item.get("missed") else ""
             raw = f"  ({item['raw']})" if item["raw"] and item["raw"] != value else ""
             lines.append(f"  {label.strip()}: {t(item['state'], lang)}: {value}{changed}{raw}")
         lines.append("")

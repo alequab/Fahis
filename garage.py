@@ -1,7 +1,9 @@
 """Remember each car that connects, in one local JSON file per car. Files contain the VIN."""
+import contextlib
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime
 
 from dtc_codes import make_from_vin
@@ -29,7 +31,7 @@ def now():
 def car_key(vehicle):
     """Identify a car by VIN, falling back to its calibration IDs if the VIN isn't reported."""
     vin = next((v for v in vehicle.get("VIN", {}).values() if v), None)
-    fallback = "-".join(sorted(v for v in vehicle.get("Calibration ID", {}).values() if v))
+    fallback = "-".join(sorted(v.replace(", ", "") for v in vehicle.get("Calibration ID", {}).values() if v))
     return re.sub(r"[^A-Za-z0-9_-]", "_", vin or fallback or UNKNOWN_CAR)
 
 
@@ -43,7 +45,8 @@ def load_car(key):
     except FileNotFoundError:
         return {}
     except ValueError:
-        path.replace(path.with_suffix(".damaged"))
+        with contextlib.suppress(OSError):
+            path.replace(path.with_suffix(".damaged"))
         return {}
 
 
@@ -120,9 +123,30 @@ def remember_ecus(record, ids):
     del log[:-MAX_ECU_HISTORY]
 
 
+def update_ecus(vehicle, ids):
+    """Bring a saved car's software details up to date, without counting it as another reading."""
+    key = car_key(vehicle)
+    record = load_car(key) if key != UNKNOWN_CAR else {}
+    if record:
+        before = json.dumps(record.get("ecu_history"))
+        remember_ecus(record, ids)
+        if json.dumps(record.get("ecu_history")) != before:
+            save_car(key, record)
+
+
+def test_keys(results):
+    """A name for each self-test result that stays the same between visits. A test reported twice gets a number for each."""
+    names = [f"{result['module']}:{result['monitor']:02X}:{result['test']:02X}" for result in results]
+    times, seen, keys = Counter(names), Counter(), []
+    for name in names:
+        seen[name] += 1
+        keys.append(f"{name}#{seen[name]}" if times[name] > 1 else name)
+    return keys
+
+
 def remember_tests(record, results):
     """Keep each visit's self-test values, so a value sliding toward its limit can be seen over time."""
-    values = {f"{r['module']}:{r['monitor']:02X}:{r['test']:02X}": r["value"] for r in results
+    values = {key: r["value"] for key, r in zip(test_keys(results), results)
               if r.get("state") in ("pass", "fail") and isinstance(r.get("value"), (int, float))}
     if not values:
         return
@@ -162,7 +186,7 @@ def fault_followup(record):
                 earlier, now_ = before.get(key), since.get(key)
                 if isinstance(earlier, (int, float)) and isinstance(now_, (int, float)) and now_ < earlier:
                     clears.add(index)
-        before = since or before
+        before = {**(before or {}), **{key: value for key, value in since.items() if value is not None}} or None
     for case in cases.values():
         later = readings[case.pop("last_index") + 1:]
         module, kind = case.pop("module"), case.pop("kind")
@@ -291,21 +315,28 @@ def fault_pattern(code, readings, present):
 
 
 def fault_history(record):
-    """Summarise each fault code this car has had, with the ones still present first."""
-    faults = {}
+    """Summarise each fault code this car has had, with the ones still present first.
+
+    A reading without the code says nothing if the computer that reports it didn't answer then, so such readings are skipped.
+    """
+    faults, modules = {}, {}
+    for entry in record.get("history", []):
+        modules.update(entry.get("where") or {})
     for entry in record.get("history", []):
         for code in entry.get("codes", []):
             fault = faults.setdefault(code, {"code": code, "first_seen": entry["time"], "last_seen": entry["time"], "times": 0})
             fault["last_seen"] = entry["time"]
             fault["times"] += 1
-    present = set(record.get("status", {}).get("active_codes", []))
-    for code in present:
+    active = set(record.get("status", {}).get("active_codes", []))
+    for code in active:
         faults.setdefault(code, {"code": code, "first_seen": record["status"].get("time", ""),
                                  "last_seen": record["status"].get("time", ""), "times": 1})
-    readings = [set(entry.get("codes", [])) for entry in record.get("history", [])]
     for fault in faults.values():
-        fault["present"] = fault["code"] in present
-        fault["pattern"] = fault_pattern(fault["code"], readings, fault["present"])
+        code, asked = fault["code"], modules.get(fault["code"])
+        readings = [set(entry.get("codes", [])) for entry in record.get("history", [])
+                    if code in entry.get("codes", []) or "modules" not in entry or asked is None or asked in entry["modules"]]
+        fault["present"] = code in active or bool(readings and code in readings[-1])
+        fault["pattern"] = fault_pattern(code, readings, fault["present"])
     return sorted(faults.values(), key=lambda f: (not f["present"], f["code"]))
 
 
@@ -323,7 +354,12 @@ def summaries():
     if not CARS_DIR.is_dir():
         return cars
     for path in CARS_DIR.glob("*.json"):
-        record = load_car(path.stem)
+        try:
+            record = load_car(path.stem)
+        except OSError:
+            continue
+        if not record:
+            continue
         vehicle = record.get("vehicle", {})
         status = record.get("status", {})
         vin = next((v for v in vehicle.get("VIN", {}).values() if v), None)
@@ -339,6 +375,7 @@ def summaries():
             "last_seen": record.get("last_seen", ""),
             "connections": record.get("connections", 0),
             "light": status.get("light"),
+            "unread": bool(status.get("unread")),
             "codes": status.get("active_codes"),
         })
     return sorted(cars, key=lambda car: car["last_seen"], reverse=True)
